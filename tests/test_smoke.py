@@ -19,7 +19,7 @@ def test_import() -> None:
     import gitlab_ci_mcp.server  # noqa: F401
     import gitlab_ci_mcp.tools  # noqa: F401
 
-    assert gitlab_ci_mcp.__version__ == "0.5.8"
+    assert gitlab_ci_mcp.__version__ == "0.5.9"
 
 
 def _get_tools() -> list:
@@ -38,6 +38,12 @@ EXPECTED_TOOLS = {
     "gitlab_list_pipelines",
     "gitlab_get_pipeline",
     "gitlab_get_pipeline_jobs",
+    "gitlab_lint_ci_config",
+    "gitlab_get_pipeline_diagnostics",
+    "gitlab_get_pipeline_test_report_summary",
+    "gitlab_get_pipeline_failed_tests",
+    "gitlab_list_deployments",
+    "gitlab_play_manual_job",
     "gitlab_get_job_log",
     "gitlab_list_job_artifacts",
     "gitlab_get_job_artifact",
@@ -96,6 +102,7 @@ def test_destructive_tools_have_annotation() -> None:
     tools = _get_tools()
     destructive_expected = {
         "gitlab_cancel_pipeline",
+        "gitlab_play_manual_job",
         "gitlab_update_schedule",
         "gitlab_delete_schedule",
         "gitlab_merge_mr",
@@ -110,12 +117,28 @@ def test_destructive_tools_have_annotation() -> None:
             )
 
 
+def test_play_manual_job_requires_scope_and_marks_state_change() -> None:
+    tools = _get_tools()
+    tool = next(t for t in tools if _name_of(t) == "gitlab_play_manual_job")
+
+    assert {"project_path", "job_id"} <= set(tool.parameters.get("required", []))
+    annotations = _annotations_of(tool)
+    assert annotations.get("readOnlyHint") is False
+    assert annotations.get("destructiveHint") is True
+    assert annotations.get("idempotentHint") is False
+
+
 def test_read_only_tools_are_marked() -> None:
     tools = _get_tools()
     read_only = {
         "gitlab_list_pipelines",
         "gitlab_get_pipeline",
         "gitlab_get_pipeline_jobs",
+        "gitlab_lint_ci_config",
+        "gitlab_get_pipeline_diagnostics",
+        "gitlab_get_pipeline_test_report_summary",
+        "gitlab_get_pipeline_failed_tests",
+        "gitlab_list_deployments",
         "gitlab_list_job_artifacts",
         "gitlab_get_job_artifact",
         "gitlab_pipeline_health",
@@ -211,6 +234,8 @@ def test_job_log_grep_parameters_registered() -> None:
     params = inspect.signature(gitlab_get_job_log).parameters
     assert "grep_pattern" in params
     assert "grep_context" in params
+    assert "byte_offset" in params
+    assert "byte_limit" in params
     assert params["grep_pattern"].default is None
     assert params["grep_context"].default == 3
 

@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import stat
 import zipfile
 from dataclasses import dataclass
 from io import BytesIO
+from itertools import islice
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import gitlab
 import gitlab.exceptions as gle
@@ -25,6 +27,8 @@ logger = logging.getLogger(__name__)
 _MAX_JOB_ARTIFACT_ARCHIVE_BYTES = 128 * 1024 * 1024
 MAX_JOB_ARTIFACT_LIST_BYTES = 256_000
 _MAX_JOB_ARTIFACT_READ_BYTES = 2_000_000
+_MAX_CI_LINT_CONTENT_CHARS = 100_000
+_MAX_DIAGNOSTIC_URL_CHARS = 2_048
 _TEXT_ARTIFACT_EXTENSIONS = {
     ".conf", ".csv", ".err", ".html", ".ini", ".js", ".json", ".jsonl", ".log",
     ".md", ".out", ".properties", ".text", ".ts", ".txt", ".xml", ".yaml", ".yml",
@@ -38,6 +42,15 @@ class PipelineResult:
     web_url: str
     ref: str
     created_at: str
+
+
+@dataclass
+class ManualJobResult:
+    job_id: int
+    name: str
+    stage: str
+    status: str
+    web_url: str
 
 
 @dataclass
@@ -174,6 +187,264 @@ class GitLabCIManager:
             for job in jobs
         ]
 
+    def lint_ci_config(
+        self,
+        content: str | None = None,
+        content_ref: str | None = None,
+        simulate: bool = False,
+        dry_run_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate candidate YAML or the repository configuration in project context."""
+        if content is not None and len(content) > _MAX_CI_LINT_CONTENT_CHARS:
+            raise ValueError(f"CI configuration content exceeds {_MAX_CI_LINT_CONTENT_CHARS} characters")
+        path = f"/projects/{self.project.id}/ci/lint"
+        if content is not None:
+            request: dict[str, Any] = {"content": content, "dry_run": simulate, "include_jobs": True}
+            if dry_run_ref:
+                request["ref"] = dry_run_ref
+            return self.gl.http_post(path, post_data=request)
+
+        query: dict[str, Any] = {
+            "dry_run": "true" if simulate else "false",
+            "include_jobs": "true",
+        }
+        if content_ref:
+            query["content_ref"] = content_ref
+        if dry_run_ref:
+            query["dry_run_ref"] = dry_run_ref
+        return self.gl.http_get(path, query_data=query)
+
+    def get_pipeline_diagnostics(self, pipeline_id: int, max_jobs: int = 50) -> dict[str, Any]:
+        """Read bounded job attempts and trigger-job downstream evidence."""
+        if not isinstance(pipeline_id, int) or isinstance(pipeline_id, bool) or pipeline_id <= 0:
+            raise ValueError("pipeline_id must be a positive integer")
+        if not isinstance(max_jobs, int) or isinstance(max_jobs, bool) or not 1 <= max_jobs <= 100:
+            raise ValueError("max_jobs must be between 1 and 100")
+
+        pipeline = self.project.pipelines.get(pipeline_id)
+        jobs = pipeline.jobs.list(per_page=max_jobs, include_retried="true", iterator=True)
+        job_rows = [dict(job.attributes) for job in islice(jobs, max_jobs)]
+        jobs_truncated = bool(jobs.next_page)
+        latest_jobs = pipeline.jobs.list(per_page=max_jobs, include_retried="false", iterator=True)
+        latest_rows = [dict(job.attributes) for job in islice(latest_jobs, max_jobs)]
+
+        trigger_path = f"/projects/{self.project.id}/pipelines/{pipeline_id}/trigger_jobs"
+        trigger_error_code = None
+        trigger_evidence = "available"
+        try:
+            trigger_list = self.gl.http_list(
+                trigger_path, query_data={"per_page": max_jobs}, iterator=True
+            )
+            trigger_rows = [dict(row) for row in islice(trigger_list, max_jobs)]
+            trigger_truncated = bool(trigger_list.next_page)
+        except Exception as exc:
+            trigger_rows = []
+            trigger_truncated = False
+            trigger_error_code = getattr(exc, "response_code", None)
+            trigger_evidence = "unknown"
+
+        attempts: dict[tuple[str, str], list[int]] = {}
+        latest_by_group: dict[tuple[str, str], set[int]] = {}
+        for row in job_rows:
+            key = (str(row.get("name", "")), str(row.get("stage", "")))
+            attempts.setdefault(key, []).append(int(row.get("id", 0)))
+        for row in latest_rows:
+            key = (str(row.get("name", "")), str(row.get("stage", "")))
+            latest_by_group.setdefault(key, set()).add(int(row.get("id", 0)))
+
+        normalized_jobs = []
+        for row in job_rows:
+            job_id = int(row.get("id", 0))
+            status = row.get("status") if isinstance(row.get("status"), str) else "unknown"
+            allowed = row.get("allow_failure") if isinstance(row.get("allow_failure"), bool) else None
+            if status == "failed" and allowed is True:
+                outcome = "allowed_failure"
+            elif status == "failed":
+                outcome = "failed" if allowed is False else "unknown"
+            else:
+                outcome = status
+            wait_state = {
+                "pending": "queued_for_runner",
+                "preparing": "runner_preparing",
+                "waiting_for_resource": "waiting_for_resource",
+            }.get(status)
+            key = (str(row.get("name", "")), str(row.get("stage", "")))
+            group_ids = attempts[key]
+            current_ids = latest_by_group.get(key, set())
+            # When a job name/stage has multiple current instances (for example
+            # parallel matrix jobs), REST doesn't expose their retry lineage.
+            # Keep the current IDs known and report attempt counts as unknown.
+            unambiguous = len(current_ids) == 1
+            attempts_observed = len(group_ids) if unambiguous else None
+            is_latest_attempt = job_id in current_ids if current_ids else None
+            attempts_evidence = "available" if unambiguous else "unknown"
+            attempts_reason = (
+                None
+                if unambiguous
+                else "GitLab's REST response does not distinguish retry lineage for this job name and stage."
+            )
+            runner = row.get("runner") if isinstance(row.get("runner"), dict) else {}
+            normalized_jobs.append(
+                {
+                    "id": job_id,
+                    "name": str(row.get("name", "unknown"))[:512],
+                    "stage": str(row.get("stage", "unknown"))[:128],
+                    "status": status[:64],
+                    "outcome": outcome,
+                    "allow_failure": allowed,
+                    "when": row.get("when") if isinstance(row.get("when"), str) else None,
+                    "web_url": row.get("web_url", "")[:_MAX_DIAGNOSTIC_URL_CHARS]
+                    if isinstance(row.get("web_url"), str)
+                    else "",
+                    "duration": (
+                        row.get("duration")
+                        if isinstance(row.get("duration"), (int, float)) and not isinstance(row.get("duration"), bool)
+                        else None
+                    ),
+                    "queued_duration": (
+                        row.get("queued_duration")
+                        if isinstance(row.get("queued_duration"), (int, float))
+                        and not isinstance(row.get("queued_duration"), bool)
+                        else None
+                    ),
+                    "failure_reason": (
+                        row.get("failure_reason")[:128] if isinstance(row.get("failure_reason"), str) else None
+                    ),
+                    "attempts_observed": attempts_observed,
+                    "is_latest_attempt": is_latest_attempt,
+                    "attempts_evidence": attempts_evidence,
+                    "attempts_reason": attempts_reason,
+                    "runner_wait": wait_state,
+                    "runner_state": runner.get("status") if isinstance(runner.get("status"), str) else None,
+                }
+            )
+
+        downstream = []
+        for row in trigger_rows[:max_jobs]:
+            if not isinstance(row, dict):
+                continue
+            raw_pipeline = row.get("downstream_pipeline")
+            if not isinstance(raw_pipeline, dict):
+                raw_pipeline = {}
+            web_url = (
+                raw_pipeline.get("web_url")[:_MAX_DIAGNOSTIC_URL_CHARS]
+                if isinstance(raw_pipeline.get("web_url"), str)
+                else None
+            )
+            pipeline_status = (
+                raw_pipeline.get("status")[:64] if isinstance(raw_pipeline.get("status"), str) else None
+            )
+            project_path = self._downstream_project_path(web_url) if web_url else None
+            evidence = "available" if pipeline_status is not None else "unknown"
+            downstream.append(
+                {
+                    "trigger_job_id": row.get("id") if isinstance(row.get("id"), int) else 0,
+                    "trigger_job_name": str(row.get("name", "unknown"))[:512],
+                    "trigger_job_status": row.get("status", "unknown")[:64]
+                    if isinstance(row.get("status"), str)
+                    else "unknown",
+                    "status": pipeline_status or "unknown",
+                    "pipeline_id": raw_pipeline.get("id") if isinstance(raw_pipeline.get("id"), int) else None,
+                    "project_path": project_path,
+                    "web_url": web_url,
+                    "ref": raw_pipeline.get("ref")[:255] if isinstance(raw_pipeline.get("ref"), str) else None,
+                    "sha": raw_pipeline.get("sha")[:128] if isinstance(raw_pipeline.get("sha"), str) else None,
+                    "evidence": evidence,
+                    "reason": None
+                    if evidence == "available"
+                    else "GitLab omitted downstream pipeline metadata; it may be unavailable or not triggered.",
+                }
+            )
+
+        return {
+            "project": self.project_path,
+            "pipeline": {
+                "id": pipeline.id,
+                "status": str(pipeline.status or "unknown")[:64],
+                "ref": str(pipeline.ref or "unknown")[:255],
+                "web_url": str(pipeline.web_url or "")[:_MAX_DIAGNOSTIC_URL_CHARS],
+                "queued_duration": getattr(pipeline, "queued_duration", None),
+            },
+            "jobs": normalized_jobs,
+            "jobs_truncated": jobs_truncated,
+            "downstream_pipelines": downstream,
+            "downstream_truncated": trigger_truncated,
+            "downstream_evidence": trigger_evidence,
+            "downstream_error_code": trigger_error_code,
+        }
+
+    def get_pipeline_test_report(
+        self, pipeline_id: int, *, summary: bool, page: int = 1, per_page: int = 20
+    ) -> dict[str, Any] | None:
+        """Read a paginated GitLab test report; return None when no report exists."""
+        if not isinstance(pipeline_id, int) or isinstance(pipeline_id, bool) or pipeline_id <= 0:
+            raise ValueError("pipeline_id must be a positive integer")
+        if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+            raise ValueError("page must be positive")
+        if not isinstance(per_page, int) or isinstance(per_page, bool) or not 1 <= per_page <= 100:
+            raise ValueError("per_page must be between 1 and 100")
+
+        # Resolve the pipeline first so its 404 is not confused with an absent report.
+        self.project.pipelines.get(pipeline_id)
+        suffix = "test_report_summary" if summary else "test_report"
+        path = f"/projects/{self.project.id}/pipelines/{pipeline_id}/{suffix}"
+        try:
+            result = self.gl.http_get(path, query_data={"page": page, "per_page": per_page})
+        except gle.GitlabHttpError as exc:
+            if exc.response_code == 404:
+                return None
+            raise
+        if not isinstance(result, dict):
+            raise ValueError("GitLab test report response is not an object")
+        return result
+
+    def list_deployments(
+        self, *, environment: str | None = None, status: str | None = None, limit: int = 20
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Return one bounded, newest-first page of project deployments."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        query: dict[str, Any] = {"order_by": "id", "sort": "desc", "per_page": limit, "page": 1}
+        if environment is not None:
+            query["environment"] = environment
+        if status is not None:
+            query["status"] = status
+        result = self.gl.http_list(
+            f"/projects/{self.project.id}/deployments", query_data=query, iterator=True
+        )
+        rows = [dict(row) for row in islice(result, limit)]
+        return rows, bool(result.next_page)
+
+    def _downstream_project_path(self, web_url: str) -> str | None:
+        parsed = urlsplit(web_url)
+        configured = urlsplit(self.gitlab_url)
+        if parsed.scheme != configured.scheme or parsed.netloc != configured.netloc:
+            return None
+        path = parsed.path
+        prefix = configured.path.rstrip("/")
+        if prefix and path.startswith(prefix + "/"):
+            path = path[len(prefix) :]
+        match = re.fullmatch(r"/(.+?)/(?:-/)?pipelines/\d+", path)
+        return match.group(1) if match else None
+
+    def play_manual_job(self, job_id: int) -> ManualJobResult:
+        """Start exactly one job after verifying GitLab reports it as manual."""
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
+            raise ValueError("job_id must be a positive integer")
+        job = self.project.jobs.get(job_id)
+        status = getattr(job, "status", None)
+        if status != "manual":
+            raise ValueError(f"Refusing to play job {job_id}: current status is {status!r}, expected 'manual'")
+        job.play()
+        job.refresh()
+        return ManualJobResult(
+            job_id=job.id,
+            name=job.name,
+            stage=job.stage,
+            status=job.status,
+            web_url=job.web_url,
+        )
+
     def get_job_log_bounded(self, job_id: int, max_bytes: int = 2_000_000) -> tuple[str, bool, int, int]:
         """Stream a trace into a fixed-size tail buffer.
 
@@ -210,6 +481,63 @@ class GitLabCIManager:
         truncated = bytes_read > len(tail)
         total_lines = line_breaks + int(last_byte is not None and last_byte != ord("\n"))
         return tail.decode("utf-8", errors="replace"), truncated, bytes_read, total_lines
+
+    def get_job_log_window(self, job_id: int, *, byte_offset: int, byte_limit: int) -> dict[str, Any]:
+        """Read one byte-addressed trace window using GitLab's range parameters."""
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
+            raise ValueError("job_id must be a positive integer")
+        if not isinstance(byte_offset, int) or isinstance(byte_offset, bool) or byte_offset < 0:
+            raise ValueError("byte_offset must be a non-negative integer")
+        if not isinstance(byte_limit, int) or isinstance(byte_limit, bool) or not 1 <= byte_limit <= 512_000:
+            raise ValueError("byte_limit must be between 1 and 512000")
+
+        job = self.project.jobs.get(job_id)
+        path = f"{job.manager.path}/{job.encoded_id}/trace"
+        total_bytes: int | None = None
+        try:
+            headers = self.gl.http_head(path)
+            raw_length = headers.get("Content-Length") if headers else None
+            if raw_length is not None and str(raw_length).isdigit():
+                total_bytes = int(raw_length)
+        except Exception:
+            # Some older GitLab versions do not support HEAD on trace endpoints.
+            # The range GET remains authoritative; total size is then best-effort.
+            total_bytes = None
+
+        response = self.gl.http_get(
+            path,
+            query_data={"byte_offset": byte_offset, "byte_limit": byte_limit},
+            streamed=True,
+            raw=True,
+            timeout=30.0,
+            retry_transient_errors=False,
+        )
+        body = bytearray()
+        try:
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                remaining = byte_limit - len(body)
+                body.extend(chunk[:remaining])
+                if len(chunk) > remaining or len(body) >= byte_limit:
+                    break
+        finally:
+            response.close()
+
+        if total_bytes is None and len(body) < byte_limit and (body or byte_offset == 0):
+            total_bytes = byte_offset + len(body)
+        start = min(byte_offset, total_bytes) if total_bytes is not None else byte_offset
+        end = start + len(body)
+        truncated = end < total_bytes if total_bytes is not None else len(body) == byte_limit
+        next_offset = end if truncated else None
+        return {
+            "content": body.decode("utf-8", errors="replace"),
+            "start": start,
+            "end": end,
+            "total_bytes": total_bytes,
+            "truncated": truncated,
+            "next_offset": next_offset,
+        }
 
     def get_job_log(self, job_id: int) -> str:
         """Return a bounded trace for callers using the historical string API."""

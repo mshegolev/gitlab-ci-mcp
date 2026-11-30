@@ -53,10 +53,18 @@ wrap `python-gitlab` calls with `asyncio.to_thread`.
 
 ## Features
 
-26 tools covering the everyday CI/CD surface:
+32 tools covering the everyday CI/CD surface:
 
 **Pipelines**
-`gitlab_list_pipelines` · `gitlab_get_pipeline` · `gitlab_get_pipeline_jobs` · `gitlab_get_job_log` · `gitlab_list_job_artifacts` · `gitlab_get_job_artifact` · `gitlab_trigger_pipeline` · `gitlab_retry_pipeline` · `gitlab_cancel_pipeline` · `gitlab_pipeline_health`
+`gitlab_list_pipelines` · `gitlab_get_pipeline` · `gitlab_get_pipeline_jobs` · `gitlab_get_pipeline_diagnostics` · `gitlab_get_pipeline_test_report_summary` · `gitlab_get_pipeline_failed_tests` · `gitlab_list_deployments` · `gitlab_get_job_log` · `gitlab_list_job_artifacts` · `gitlab_get_job_artifact` · `gitlab_lint_ci_config` · `gitlab_trigger_pipeline` · `gitlab_retry_pipeline` · `gitlab_cancel_pipeline` · `gitlab_play_manual_job` · `gitlab_pipeline_health`
+
+Pipeline diagnostics include returned retry attempts, allowed-failure classification, runner/resource waits, and downstream pipeline status. When GitLab's REST data cannot distinguish retry lineage for parallel jobs with the same name and stage, attempt metadata is marked `unknown`. Missing or denied downstream details are also `unknown`, never an inferred success.
+
+Pipeline test report tools read GitLab's dedicated test report APIs, separately from ordinary job artifact archives. They return paginated suite counts and failed/error test details with capped stdout and stack traces. A missing report is reported as `unavailable`; it is not treated as zero failures.
+
+`gitlab_list_deployments` returns a bounded newest-first deployment page, with optional environment and status filters. It includes available deploy job and pipeline IDs; when GitLab omits a related record, that correlation is marked `unknown`.
+
+`gitlab_get_job_log` keeps its tail and grep modes. Pass `byte_offset` (and optionally `byte_limit`, up to 512,000) to read a byte-addressed window; the response includes the returned range, total size when GitLab exposes it, and the next offset when more data remains. Byte windows cannot be combined with grep or a non-default tail.
 
 **Schedules**
 `gitlab_list_schedules` · `gitlab_create_schedule` · `gitlab_update_schedule` · `gitlab_delete_schedule`
@@ -127,7 +135,7 @@ All config is via environment variables:
 
 | Group ID | Tools |
 | --- | --- |
-| `pipelines` | `gitlab_list_pipelines`, `gitlab_get_pipeline`, `gitlab_get_pipeline_jobs`, `gitlab_get_job_log`, `gitlab_list_job_artifacts`, `gitlab_get_job_artifact`, `gitlab_trigger_pipeline`, `gitlab_retry_pipeline`, `gitlab_cancel_pipeline`, `gitlab_pipeline_health` |
+| `pipelines` | `gitlab_list_pipelines`, `gitlab_get_pipeline`, `gitlab_get_pipeline_jobs`, `gitlab_get_pipeline_diagnostics`, `gitlab_get_pipeline_test_report_summary`, `gitlab_get_pipeline_failed_tests`, `gitlab_list_deployments`, `gitlab_play_manual_job`, `gitlab_get_job_log`, `gitlab_list_job_artifacts`, `gitlab_get_job_artifact`, `gitlab_lint_ci_config`, `gitlab_trigger_pipeline`, `gitlab_retry_pipeline`, `gitlab_cancel_pipeline`, `gitlab_pipeline_health` |
 | `schedules` | `gitlab_list_schedules`, `gitlab_create_schedule`, `gitlab_update_schedule`, `gitlab_delete_schedule` |
 | `branches_tags` | `gitlab_list_branches`, `gitlab_list_tags`, `gitlab_compare_branches` |
 | `merge_requests` | `gitlab_list_merge_requests`, `gitlab_get_merge_request`, `gitlab_get_merge_request_changes`, `gitlab_create_merge_request`, `gitlab_merge_mr` |

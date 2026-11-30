@@ -92,6 +92,11 @@ class JobLogOutput(TypedDict, total=False):
     bytes_read: int
     matches_truncated: bool
     output_truncated: bool
+    byte_range_start: int
+    byte_range_end: int
+    total_bytes: int | None
+    next_offset: int | None
+    system_instruction: str | None
 
 
 class JobArtifactEntry(TypedDict):
@@ -154,6 +159,122 @@ class PipelineActionResult(TypedDict, total=False):
     ref: str
     created_at: str
     status_note: str
+
+
+class ManualJobActionResult(TypedDict):
+    job_id: int
+    name: str
+    stage: str
+    status: str
+    web_url: str
+    status_note: str
+
+
+class CiLintJobSummary(TypedDict):
+    name: str
+    stage: str | None
+    when: str | None
+    allow_failure: bool | None
+
+
+class CiLintOutput(TypedDict):
+    project: str
+    config_source: str
+    valid: bool
+    simulated: bool
+    errors: list[str]
+    warnings: list[str]
+    jobs_count: int
+    jobs: list[CiLintJobSummary]
+    errors_truncated: bool
+    warnings_truncated: bool
+    jobs_truncated: bool
+    status_note: str
+
+
+class PipelineJobDiagnostic(TypedDict):
+    id: int
+    name: str
+    stage: str
+    status: str
+    outcome: str
+    allow_failure: bool | None
+    when: str | None
+    web_url: str
+    duration: int | float | None
+    queued_duration: int | float | None
+    failure_reason: str | None
+    attempts_observed: int | None
+    is_latest_attempt: bool | None
+    attempts_evidence: str
+    attempts_reason: str | None
+    runner_wait: str | None
+    runner_state: str | None
+
+
+class DownstreamPipelineDiagnostic(TypedDict):
+    trigger_job_id: int
+    trigger_job_name: str
+    trigger_job_status: str
+    status: str
+    pipeline_id: int | None
+    project_path: str | None
+    web_url: str | None
+    ref: str | None
+    sha: str | None
+    evidence: str
+    reason: str | None
+
+
+class PipelineDiagnosticsOutput(TypedDict):
+    project: str
+    pipeline: dict[str, Any]
+    jobs: list[PipelineJobDiagnostic]
+    jobs_truncated: bool
+    downstream_pipelines: list[DownstreamPipelineDiagnostic]
+    downstream_truncated: bool
+    downstream_evidence: str
+    downstream_error_code: int | None
+
+
+class PipelineTestReportSummaryOutput(TypedDict):
+    project: str
+    pipeline_id: int
+    status: str
+    reason: str | None
+    total_time: float | None
+    total_count: int | None
+    success_count: int | None
+    failed_count: int | None
+    skipped_count: int | None
+    error_count: int | None
+    suite_error: str | None
+    test_suites: list[dict[str, Any]]
+    page: int
+    per_page: int
+    truncated: bool
+
+
+class PipelineFailedTestsOutput(TypedDict):
+    project: str
+    pipeline_id: int
+    status: str
+    reason: str | None
+    failed_count: int | None
+    failed_tests: list[dict[str, Any]]
+    page: int
+    per_page: int
+    truncated: bool
+
+
+class DeploymentsListOutput(TypedDict):
+    project: str
+    count: int
+    limit: int
+    environment_filter: str | None
+    status_filter: str | None
+    deployments: list[dict[str, Any]]
+    truncated: bool
 
 
 # ── Schedules ───────────────────────────────────────────────────────────────

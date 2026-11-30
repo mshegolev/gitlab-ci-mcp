@@ -23,6 +23,7 @@ from gitlab_ci_mcp.models import (
     JobArtifactsListOutput,
     JobLogOutput,
     JobsListOutput,
+    ManualJobActionResult,
     PipelineActionResult,
     PipelineDetailOutput,
     PipelinesListOutput,
@@ -265,6 +266,45 @@ def gitlab_get_pipeline_jobs(
 
 
 @mcp.tool(
+    name="gitlab_play_manual_job",
+    annotations={
+        "title": "Play Manual GitLab Job",
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    },
+    structured_output=True,
+)
+def gitlab_play_manual_job(
+    job_id: Annotated[int, Field(description="Numeric job ID from gitlab_get_pipeline_jobs.", gt=0)],
+    project_path: Annotated[str, Field(description="GitLab project path (e.g. 'my-org/my-repo').", min_length=1)],
+    ctx: Context | None = None,
+) -> ManualJobActionResult:
+    """Start one explicitly selected manual job.
+
+    The job is fetched first and must still have status ``manual``. This tool
+    never guesses a job from a pipeline and refuses already-running or finished
+    jobs, so a stale job ID cannot silently trigger another operation.
+    """
+    try:
+        ci = get_ci(project_path, ctx=ctx)
+        result = ci.play_manual_job(job_id)
+        data: ManualJobActionResult = {
+            "job_id": result.job_id,
+            "name": result.name,
+            "stage": result.stage,
+            "status": result.status,
+            "web_url": result.web_url,
+            "status_note": "manual job started — poll gitlab_get_pipeline_jobs for progress",
+        }
+        md = f"▶ Job [{result.name}]({result.web_url}) [{result.job_id}] started — {result.status}"
+        return output.ok(data, md)  # type: ignore[return-value]
+    except Exception as exc:
+        output.fail(exc, f"playing manual job {job_id}")
+
+
+@mcp.tool(
     name="gitlab_get_job_log",
     annotations={
         "title": "Get Job Log",
@@ -277,6 +317,18 @@ def gitlab_get_pipeline_jobs(
 )
 async def gitlab_get_job_log(
     job_id: Annotated[int, Field(description="Numeric job ID (from ``gitlab_get_pipeline_jobs``).", gt=0)],
+    byte_offset: Annotated[
+        int | None,
+        Field(
+            default=None,
+            ge=0,
+            description="Read this byte offset from the start of the trace; selects byte-window mode.",
+        ),
+    ] = None,
+    byte_limit: Annotated[
+        int | None,
+        Field(default=None, ge=1, le=512_000, description="Maximum bytes for byte-window mode (1–512000)."),
+    ] = None,
     tail: Annotated[
         int,
         Field(default=100, ge=1, le=5000, description="Return only the last N lines (1–5000, default 100)."),
@@ -310,6 +362,8 @@ async def gitlab_get_job_log(
       ``grep_context`` surrounding lines on each side — ideal for finding
       "ERROR" / "Traceback" in megabyte-scale CI logs without pulling the
       whole trace into context.
+    * With ``byte_offset``: return one range window and the next offset when
+      more bytes remain. This mode cannot be combined with grep or a non-default tail.
 
     Examples:
         - "Why did job 789 fail" → default tail=100, look at the end of the log
@@ -318,6 +372,49 @@ async def gitlab_get_job_log(
         - "All ERROR lines from job 789" → ``grep_pattern='ERROR|FAIL'``
     """
     try:
+        if byte_offset is not None or byte_limit is not None:
+            if byte_offset is None:
+                raise ValueError("byte_offset is required when byte_limit is provided")
+            if grep_pattern is not None or tail != 100:
+                raise ValueError("byte-window mode cannot be combined with grep_pattern or a non-default tail")
+            selected_limit = 64_000 if byte_limit is None else byte_limit
+            if selected_limit > 512_000:
+                raise ValueError("byte_limit must not exceed 512000")
+            if ctx:
+                await ctx.info(f"Fetching bytes {byte_offset}–{byte_offset + selected_limit} of job {job_id}")
+            ci = await asyncio.to_thread(get_ci, project_path, ctx=ctx)
+            window = await asyncio.to_thread(
+                ci.get_job_log_window,
+                job_id,
+                byte_offset=byte_offset,
+                byte_limit=selected_limit,
+            )
+            next_offset = window["next_offset"]
+            instruction = (
+                f"Read the next window with byte_offset={next_offset} and byte_limit={selected_limit}."
+                if next_offset is not None
+                else None
+            )
+            data: JobLogOutput = {
+                "job_id": job_id,
+                "log": window["content"],
+                "byte_range_start": window["start"],
+                "byte_range_end": window["end"],
+                "total_bytes": window["total_bytes"],
+                "truncated": window["truncated"],
+                "next_offset": next_offset,
+                "system_instruction": instruction,
+                "bytes_read": window["end"] - window["start"],
+                "output_truncated": False,
+            }
+            md = (
+                f"Job {job_id} log bytes {window['start']}–{window['end']} of "
+                f"{window['total_bytes'] if window['total_bytes'] is not None else 'unknown'}"
+            )
+            if instruction:
+                md += f". {instruction}"
+            return output.ok(data, md)  # type: ignore[return-value]
+
         if ctx:
             hint = f"grep={grep_pattern!r}" if grep_pattern else f"tail={tail}"
             await ctx.info(f"Fetching log of job {job_id} ({hint})")

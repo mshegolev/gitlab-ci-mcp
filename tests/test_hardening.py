@@ -362,7 +362,7 @@ def test_update_check_can_be_enabled_and_disabled(monkeypatch: pytest.MonkeyPatc
     disabled = updates.gitlab_ci_mcp_check_updates()
     assert disabled.structuredContent["status"] == "disabled"
 
-    expected = {"status": "current", "installed_version": "0.5.8", "cached": False}
+    expected = {"status": "current", "installed_version": "0.5.9", "cached": False}
     calls = []
     monkeypatch.setenv("MCP_GITLAB_UPDATE_CHECK_ENABLED", "true")
     monkeypatch.setattr(updates, "_check", lambda: calls.append(True) or expected)
@@ -1076,6 +1076,117 @@ def test_job_log_reader_streams_and_caps_bytes() -> None:
     assert state["closed"] is True
 
 
+@pytest.mark.parametrize(
+    ("offset", "limit", "payload", "total", "expected_truncated", "expected_next"),
+    [
+        (0, 4, b"zero", 12, True, 4),
+        (4, 4, b"mid!", 12, True, 8),
+        (8, 4, b"end", 11, False, None),
+        (11, 4, b"", 11, False, None),
+    ],
+)
+def test_job_log_byte_windows(
+    offset, limit, payload, total, expected_truncated, expected_next
+) -> None:
+    from gitlab_ci_mcp.ci_manager import GitLabCIManager
+
+    state = {"headers": None, "query": None, "closed": False}
+
+    class Response:
+        def iter_content(self, chunk_size):
+            yield payload
+
+        def close(self):
+            state["closed"] = True
+
+    def head(path):
+        return {"Content-Length": str(total)}
+
+    def get(path, **kwargs):
+        state["query"] = kwargs["query_data"]
+        return Response()
+
+    job = SimpleNamespace(
+        manager=SimpleNamespace(path="/projects/42/jobs", gitlab=None),
+        encoded_id="91",
+    )
+    fake = SimpleNamespace(
+        gl=SimpleNamespace(http_head=head, http_get=get),
+        project=SimpleNamespace(jobs=SimpleNamespace(get=lambda _job_id: job)),
+    )
+
+    result = GitLabCIManager.get_job_log_window(fake, 91, byte_offset=offset, byte_limit=limit)
+
+    assert result["content"] == payload.decode("utf-8", errors="replace")
+    assert result["start"] == offset and result["end"] == offset + len(payload)
+    assert result["total_bytes"] == total
+    assert result["truncated"] is expected_truncated
+    assert result["next_offset"] == expected_next
+    assert state["query"] == {"byte_offset": offset, "byte_limit": limit}
+    assert state["closed"] is True
+
+
+def test_job_log_byte_window_decodes_utf8_boundaries_and_enforces_bounds() -> None:
+    from gitlab_ci_mcp.ci_manager import GitLabCIManager
+
+    fake = SimpleNamespace()
+    with pytest.raises(ValueError, match="byte_limit"):
+        GitLabCIManager.get_job_log_window(fake, 91, byte_offset=0, byte_limit=512_001)
+    with pytest.raises(ValueError, match="byte_offset"):
+        GitLabCIManager.get_job_log_window(fake, 91, byte_offset=-1, byte_limit=10)
+
+
+def test_job_log_byte_window_does_not_infer_total_from_empty_out_of_range_response() -> None:
+    from gitlab_ci_mcp.ci_manager import GitLabCIManager
+
+    class Response:
+        def iter_content(self, chunk_size):
+            yield b""
+
+        def close(self):
+            pass
+
+    job = SimpleNamespace(manager=SimpleNamespace(path="/projects/42/jobs"), encoded_id="91")
+    fake = SimpleNamespace(
+        gl=SimpleNamespace(
+            http_head=lambda _path: {},
+            http_get=lambda *_a, **_kw: Response(),
+        ),
+        project=SimpleNamespace(jobs=SimpleNamespace(get=lambda _job_id: job)),
+    )
+
+    result = GitLabCIManager.get_job_log_window(fake, 91, byte_offset=100, byte_limit=10)
+
+    assert result["total_bytes"] is None
+    assert result["start"] == 100 and result["end"] == 100
+
+
+def test_job_log_byte_window_replaces_partial_utf8_character() -> None:
+    from gitlab_ci_mcp.ci_manager import GitLabCIManager
+
+    class Response:
+        def iter_content(self, chunk_size):
+            yield b"\xe2"
+
+        def close(self):
+            pass
+
+    job = SimpleNamespace(manager=SimpleNamespace(path="/projects/42/jobs"), encoded_id="91")
+    fake = SimpleNamespace(
+        gl=SimpleNamespace(
+            http_head=lambda _path: {"Content-Length": "3"},
+            http_get=lambda *_a, **_kw: Response(),
+        ),
+        project=SimpleNamespace(jobs=SimpleNamespace(get=lambda _job_id: job)),
+    )
+
+    result = GitLabCIManager.get_job_log_window(fake, 91, byte_offset=0, byte_limit=1)
+
+    assert result["content"] == "�"
+    assert result["start"] == 0 and result["end"] == 1
+    assert result["truncated"] is True and result["next_offset"] == 1
+
+
 def test_job_log_response_output_is_bounded() -> None:
     from gitlab_ci_mcp.tools.pipelines import _bounded_log_output
 
@@ -1100,6 +1211,29 @@ def test_job_log_tool_exposes_output_truncation(monkeypatch) -> None:
     assert data["output_truncated"] is True
     assert len(data["log"].encode("utf-8")) <= 256_000
     assert "output was truncated" in result.content[0].text
+
+
+def test_job_log_tool_supports_byte_window_mode(monkeypatch) -> None:
+    import asyncio
+
+    from gitlab_ci_mcp.tools import pipelines
+
+    ci = SimpleNamespace(
+        get_job_log_window=lambda _job_id, *, byte_offset, byte_limit: {
+            "content": "chunk", "start": byte_offset, "end": byte_offset + 5,
+            "total_bytes": 12, "truncated": True, "next_offset": byte_offset + 5,
+        }
+    )
+    monkeypatch.setattr(pipelines, "get_ci", lambda _path, **_kwargs: ci)
+
+    result = asyncio.run(
+        pipelines.gitlab_get_job_log(job_id=91, project_path="demo/repo", byte_offset=5, byte_limit=5)
+    )
+    data = dict(result.structuredContent)
+
+    assert data["byte_range_start"] == 5 and data["byte_range_end"] == 10
+    assert data["total_bytes"] == 12 and data["next_offset"] == 10
+    assert data["system_instruction"].endswith("byte_offset=10 and byte_limit=5.")
 
 
 def test_regex_matcher_kills_work_past_timeout() -> None:
