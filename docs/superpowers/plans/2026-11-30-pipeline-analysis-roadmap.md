@@ -88,7 +88,7 @@
 
 **Files:** version authorities, release documentation, and roadmap gate record as required by the repository's current release workflow.
 
-- [ ] Review the complete branch; fix any critical/important findings with regression tests.
-- [ ] Run the full test, lint, build, and installed MCP checks on the final source.
+- [x] Review the complete branch; fix any critical/important findings with regression tests.
+- [x] Run the full test, lint, build, and installed MCP checks on the final source.
 - [ ] Push the reviewed branch, merge the PR, set a new version consistently, and publish only the matching tag through the existing PyPI workflow.
 - [ ] Verify the published package/version and report exact MCP client restart/update steps. Do not print secrets or PATs.
