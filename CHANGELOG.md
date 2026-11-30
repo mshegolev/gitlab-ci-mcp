@@ -3,6 +3,13 @@
 All notable changes to `gitlab-ci-mcp` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [SemVer](https://semver.org/).
 
+## [0.5.10] — 2026-12-01
+
+### Fixed
+- Merge request HTTP 405 responses now return a structured `cannot_merge`
+  result with the latest available detailed merge status and merge-gate guidance.
+- Merge request detail output now includes GitLab's `detailed_merge_status`.
+
 ## [0.5.9] — 2026-11-30
 
 ### Added
