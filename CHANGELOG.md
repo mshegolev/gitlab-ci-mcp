@@ -3,6 +3,18 @@
 All notable changes to `gitlab-ci-mcp` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [SemVer](https://semver.org/).
 
+## [0.5.9] — 2026-11-30
+
+### Added
+- `gitlab_play_manual_job` with an exact `manual` status guard and refreshed job state.
+- Project-scoped CI lint and pipeline-creation simulation.
+- Bounded pipeline job/downstream diagnostics, test reports, deployment history,
+  and byte-window job log reads.
+
+### Changed
+- MCP catalog now advertises 32 tools; version metadata is synchronized across
+  the Python package and `server.json`.
+
 ## [0.5.8] — 2026-11-26
 
 ### Added

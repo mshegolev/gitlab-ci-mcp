@@ -362,7 +362,7 @@ def test_update_check_can_be_enabled_and_disabled(monkeypatch: pytest.MonkeyPatc
     disabled = updates.gitlab_ci_mcp_check_updates()
     assert disabled.structuredContent["status"] == "disabled"
 
-    expected = {"status": "current", "installed_version": "0.5.8", "cached": False}
+    expected = {"status": "current", "installed_version": "0.5.9", "cached": False}
     calls = []
     monkeypatch.setenv("MCP_GITLAB_UPDATE_CHECK_ENABLED", "true")
     monkeypatch.setattr(updates, "_check", lambda: calls.append(True) or expected)
@@ -1134,6 +1134,31 @@ def test_job_log_byte_window_decodes_utf8_boundaries_and_enforces_bounds() -> No
         GitLabCIManager.get_job_log_window(fake, 91, byte_offset=0, byte_limit=512_001)
     with pytest.raises(ValueError, match="byte_offset"):
         GitLabCIManager.get_job_log_window(fake, 91, byte_offset=-1, byte_limit=10)
+
+
+def test_job_log_byte_window_does_not_infer_total_from_empty_out_of_range_response() -> None:
+    from gitlab_ci_mcp.ci_manager import GitLabCIManager
+
+    class Response:
+        def iter_content(self, chunk_size):
+            yield b""
+
+        def close(self):
+            pass
+
+    job = SimpleNamespace(manager=SimpleNamespace(path="/projects/42/jobs"), encoded_id="91")
+    fake = SimpleNamespace(
+        gl=SimpleNamespace(
+            http_head=lambda _path: {},
+            http_get=lambda *_a, **_kw: Response(),
+        ),
+        project=SimpleNamespace(jobs=SimpleNamespace(get=lambda _job_id: job)),
+    )
+
+    result = GitLabCIManager.get_job_log_window(fake, 91, byte_offset=100, byte_limit=10)
+
+    assert result["total_bytes"] is None
+    assert result["start"] == 100 and result["end"] == 100
 
 
 def test_job_log_byte_window_replaces_partial_utf8_character() -> None:

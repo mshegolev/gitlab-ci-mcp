@@ -34,6 +34,7 @@ def _unavailable(project_path: str, pipeline_id: int, page: int, per_page: int) 
         "failed_count": None,
         "skipped_count": None,
         "error_count": None,
+        "suite_error": None,
         "test_suites": [],
         "page": page,
         "per_page": per_page,
@@ -76,7 +77,9 @@ def gitlab_get_pipeline_test_report_summary(
                     "skipped_count": _count(suite, "skipped_count"),
                     "error_count": _count(suite, "error_count"),
                 })
-            total_time = report.get("total_time")
+            total = report.get("total") if isinstance(report.get("total"), dict) else {}
+            total_time = total.get("time")
+            suite_error = total.get("suite_error")
             data = {
                 "project": project_path, "pipeline_id": pipeline_id, "status": "available", "reason": None,
                 "total_time": (
@@ -84,9 +87,11 @@ def gitlab_get_pipeline_test_report_summary(
                     if isinstance(total_time, (int, float)) and not isinstance(total_time, bool)
                     else None
                 ),
-                "total_count": _count(report, "total_count"), "success_count": _count(report, "success_count"),
-                "failed_count": _count(report, "failed_count"), "skipped_count": _count(report, "skipped_count"),
-                "error_count": _count(report, "error_count"), "test_suites": suites,
+                "total_count": _count(total, "count"), "success_count": _count(total, "success"),
+                "failed_count": _count(total, "failed"), "skipped_count": _count(total, "skipped"),
+                "error_count": _count(total, "error"),
+                "suite_error": suite_error[:_MAX_DETAIL_CHARS] if isinstance(suite_error, str) else None,
+                "test_suites": suites,
                 "page": page, "per_page": per_page,
                 "truncated": len(raw_suites) > _MAX_SUITES,
             }

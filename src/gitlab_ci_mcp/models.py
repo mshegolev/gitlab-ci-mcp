@@ -204,8 +204,10 @@ class PipelineJobDiagnostic(TypedDict):
     duration: int | float | None
     queued_duration: int | float | None
     failure_reason: str | None
-    attempts_observed: int
-    is_latest_attempt: bool
+    attempts_observed: int | None
+    is_latest_attempt: bool | None
+    attempts_evidence: str
+    attempts_reason: str | None
     runner_wait: str | None
     runner_state: str | None
 
@@ -246,6 +248,7 @@ class PipelineTestReportSummaryOutput(TypedDict):
     failed_count: int | None
     skipped_count: int | None
     error_count: int | None
+    suite_error: str | None
     test_suites: list[dict[str, Any]]
     page: int
     per_page: int

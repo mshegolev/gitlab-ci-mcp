@@ -47,12 +47,15 @@ def test_summary_returns_bounded_suite_counts_and_pagination() -> None:
         responses.GET,
         f"{_pipeline_url()}/test_report_summary",
         json={
-            "total_time": 12.5,
-            "total_count": 25,
-            "success_count": 20,
-            "failed_count": 3,
-            "skipped_count": 2,
-            "error_count": 0,
+            "total": {
+                "time": 12.5,
+                "count": 25,
+                "success": 20,
+                "failed": 3,
+                "skipped": 2,
+                "error": 0,
+                "suite_error": None,
+            },
             "test_suites": [{"name": "suite-a", "total_count": 25, "failed_count": 3}],
         },
     )
@@ -64,6 +67,7 @@ def test_summary_returns_bounded_suite_counts_and_pagination() -> None:
 
     assert data["status"] == "available"
     assert data["failed_count"] == 3
+    assert data["total_count"] == 25 and data["success_count"] == 20
     assert data["test_suites"][0]["name"] == "suite-a"
     assert data["page"] == 2 and data["per_page"] == 1
     assert "page=2" in responses.calls[-1].request.url

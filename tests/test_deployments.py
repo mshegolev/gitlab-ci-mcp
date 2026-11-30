@@ -125,6 +125,7 @@ def test_deployment_list_is_capped_to_requested_limit() -> None:
         responses.GET,
         f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/deployments",
         json=[{"id": i, "status": "success"} for i in range(1, 6)],
+        headers={"X-Page": "1", "X-Next-Page": "2", "X-Per-Page": "2"},
     )
 
     data = dict(gitlab_list_deployments(project_path=PROJECT_PATH, limit=2).structuredContent)

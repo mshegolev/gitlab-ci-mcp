@@ -75,6 +75,16 @@ def test_pipeline_diagnostics_classifies_attempts_waits_and_cross_project_downst
     )
     responses.add(
         responses.GET,
+        f"{pipeline_url}/jobs",
+        json=[
+            _job(31, "unit", "success"),
+            _job(29, "optional", "failed", allow_failure=True),
+            _job(28, "queued", "pending"),
+            _job(27, "resource", "waiting_for_resource"),
+        ],
+    )
+    responses.add(
+        responses.GET,
         f"{pipeline_url}/trigger_jobs",
         json=[
             {
@@ -127,6 +137,7 @@ def test_pipeline_diagnostics_marks_inaccessible_trigger_evidence_unknown() -> N
     pipeline_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}"
     responses.add(responses.GET, pipeline_url, json=_pipeline_payload())
     responses.add(responses.GET, f"{pipeline_url}/jobs", json=[_job(28, "unit", "failed")])
+    responses.add(responses.GET, f"{pipeline_url}/jobs", json=[_job(28, "unit", "failed")])
     responses.add(
         responses.GET,
         f"{pipeline_url}/trigger_jobs",
@@ -151,9 +162,75 @@ def test_pipeline_diagnostics_limits_job_and_trigger_pages() -> None:
     pipeline_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}"
     responses.add(responses.GET, pipeline_url, json=_pipeline_payload())
     responses.add(responses.GET, f"{pipeline_url}/jobs", json=[_job(28, "unit", "success")])
+    responses.add(responses.GET, f"{pipeline_url}/jobs", json=[_job(28, "unit", "success")])
     responses.add(responses.GET, f"{pipeline_url}/trigger_jobs", json=[])
 
     gitlab_get_pipeline_diagnostics(project_path=PROJECT_PATH, pipeline_id=PIPELINE_ID, max_jobs=20)
 
     assert "per_page=20" in responses.calls[-2].request.url
     assert "per_page=20" in responses.calls[-1].request.url
+
+
+@responses.activate
+def test_parallel_jobs_with_same_name_are_not_misreported_as_retries() -> None:
+    from gitlab_ci_mcp.tools.pipeline_diagnostics import gitlab_get_pipeline_diagnostics
+
+    _mock_project()
+    pipeline_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}"
+    responses.add(responses.GET, pipeline_url, json=_pipeline_payload())
+    responses.add(
+        responses.GET,
+        f"{pipeline_url}/jobs",
+        json=[_job(22, "matrix", "success"), _job(21, "matrix", "success"), _job(20, "matrix", "failed")],
+    )
+    responses.add(
+        responses.GET,
+        f"{pipeline_url}/jobs",
+        json=[_job(22, "matrix", "success"), _job(21, "matrix", "success")],
+    )
+    responses.add(responses.GET, f"{pipeline_url}/trigger_jobs", json=[])
+
+    data = dict(gitlab_get_pipeline_diagnostics(project_path=PROJECT_PATH, pipeline_id=PIPELINE_ID).structuredContent)
+    jobs = {item["id"]: item for item in data["jobs"]}
+
+    assert jobs[22]["is_latest_attempt"] is True
+    assert jobs[21]["is_latest_attempt"] is True
+    assert jobs[20]["is_latest_attempt"] is False
+    assert all(item["attempts_observed"] is None for item in jobs.values())
+    assert all(item["attempts_evidence"] == "unknown" for item in jobs.values())
+    assert "does not distinguish retry lineage" in jobs[20]["attempts_reason"]
+
+
+@responses.activate
+def test_pipeline_diagnostics_uses_pagination_headers_for_truncation() -> None:
+    from gitlab_ci_mcp.tools.pipeline_diagnostics import gitlab_get_pipeline_diagnostics
+
+    _mock_project()
+    pipeline_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}"
+    responses.add(responses.GET, pipeline_url, json=_pipeline_payload())
+    responses.add(
+        responses.GET,
+        f"{pipeline_url}/jobs",
+        json=[_job(31, "unit", "success")],
+        headers={"X-Page": "1", "X-Next-Page": "2", "X-Per-Page": "1"},
+    )
+    responses.add(
+        responses.GET,
+        f"{pipeline_url}/jobs",
+        json=[_job(31, "unit", "success")],
+        headers={"X-Page": "1", "X-Per-Page": "1"},
+    )
+    responses.add(
+        responses.GET,
+        f"{pipeline_url}/trigger_jobs",
+        json=[{"id": 50, "name": "child", "status": "pending"}],
+        headers={"X-Page": "1", "X-Next-Page": "2", "X-Per-Page": "1"},
+    )
+
+    data = dict(
+        gitlab_get_pipeline_diagnostics(project_path=PROJECT_PATH, pipeline_id=PIPELINE_ID, max_jobs=1)
+        .structuredContent
+    )
+
+    assert data["jobs_truncated"] is True
+    assert data["downstream_truncated"] is True

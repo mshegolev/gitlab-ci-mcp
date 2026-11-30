@@ -10,6 +10,7 @@ import stat
 import zipfile
 from dataclasses import dataclass
 from io import BytesIO
+from itertools import islice
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -221,25 +222,35 @@ class GitLabCIManager:
             raise ValueError("max_jobs must be between 1 and 100")
 
         pipeline = self.project.pipelines.get(pipeline_id)
-        jobs = pipeline.jobs.list(per_page=max_jobs, include_retried="true")
-        job_rows = [dict(job.attributes) for job in jobs]
+        jobs = pipeline.jobs.list(per_page=max_jobs, include_retried="true", iterator=True)
+        job_rows = [dict(job.attributes) for job in islice(jobs, max_jobs)]
+        jobs_truncated = bool(jobs.next_page)
+        latest_jobs = pipeline.jobs.list(per_page=max_jobs, include_retried="false", iterator=True)
+        latest_rows = [dict(job.attributes) for job in islice(latest_jobs, max_jobs)]
 
         trigger_path = f"/projects/{self.project.id}/pipelines/{pipeline_id}/trigger_jobs"
         trigger_error_code = None
         trigger_evidence = "available"
         try:
-            trigger_rows = self.gl.http_get(trigger_path, query_data={"per_page": max_jobs})
-            if not isinstance(trigger_rows, list):
-                raise ValueError("GitLab trigger-jobs response is not a list")
+            trigger_list = self.gl.http_list(
+                trigger_path, query_data={"per_page": max_jobs}, iterator=True
+            )
+            trigger_rows = [dict(row) for row in islice(trigger_list, max_jobs)]
+            trigger_truncated = bool(trigger_list.next_page)
         except Exception as exc:
             trigger_rows = []
+            trigger_truncated = False
             trigger_error_code = getattr(exc, "response_code", None)
             trigger_evidence = "unknown"
 
         attempts: dict[tuple[str, str], list[int]] = {}
+        latest_by_group: dict[tuple[str, str], set[int]] = {}
         for row in job_rows:
             key = (str(row.get("name", "")), str(row.get("stage", "")))
             attempts.setdefault(key, []).append(int(row.get("id", 0)))
+        for row in latest_rows:
+            key = (str(row.get("name", "")), str(row.get("stage", "")))
+            latest_by_group.setdefault(key, set()).add(int(row.get("id", 0)))
 
         normalized_jobs = []
         for row in job_rows:
@@ -257,7 +268,21 @@ class GitLabCIManager:
                 "preparing": "runner_preparing",
                 "waiting_for_resource": "waiting_for_resource",
             }.get(status)
-            group_ids = attempts[(str(row.get("name", "")), str(row.get("stage", "")))]
+            key = (str(row.get("name", "")), str(row.get("stage", "")))
+            group_ids = attempts[key]
+            current_ids = latest_by_group.get(key, set())
+            # When a job name/stage has multiple current instances (for example
+            # parallel matrix jobs), REST doesn't expose their retry lineage.
+            # Keep the current IDs known and report attempt counts as unknown.
+            unambiguous = len(current_ids) == 1
+            attempts_observed = len(group_ids) if unambiguous else None
+            is_latest_attempt = job_id in current_ids if current_ids else None
+            attempts_evidence = "available" if unambiguous else "unknown"
+            attempts_reason = (
+                None
+                if unambiguous
+                else "GitLab's REST response does not distinguish retry lineage for this job name and stage."
+            )
             runner = row.get("runner") if isinstance(row.get("runner"), dict) else {}
             normalized_jobs.append(
                 {
@@ -285,8 +310,10 @@ class GitLabCIManager:
                     "failure_reason": (
                         row.get("failure_reason")[:128] if isinstance(row.get("failure_reason"), str) else None
                     ),
-                    "attempts_observed": len(group_ids),
-                    "is_latest_attempt": job_id == max(group_ids),
+                    "attempts_observed": attempts_observed,
+                    "is_latest_attempt": is_latest_attempt,
+                    "attempts_evidence": attempts_evidence,
+                    "attempts_reason": attempts_reason,
                     "runner_wait": wait_state,
                     "runner_state": runner.get("status") if isinstance(runner.get("status"), str) else None,
                 }
@@ -339,9 +366,9 @@ class GitLabCIManager:
                 "queued_duration": getattr(pipeline, "queued_duration", None),
             },
             "jobs": normalized_jobs,
-            "jobs_truncated": len(job_rows) >= max_jobs,
+            "jobs_truncated": jobs_truncated,
             "downstream_pipelines": downstream,
-            "downstream_truncated": len(trigger_rows) >= max_jobs,
+            "downstream_truncated": trigger_truncated,
             "downstream_evidence": trigger_evidence,
             "downstream_error_code": trigger_error_code,
         }
@@ -373,7 +400,7 @@ class GitLabCIManager:
 
     def list_deployments(
         self, *, environment: str | None = None, status: str | None = None, limit: int = 20
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], bool]:
         """Return one bounded, newest-first page of project deployments."""
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
@@ -382,10 +409,11 @@ class GitLabCIManager:
             query["environment"] = environment
         if status is not None:
             query["status"] = status
-        result = self.gl.http_get(f"/projects/{self.project.id}/deployments", query_data=query)
-        if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
-            raise ValueError("GitLab deployments response is not a list of objects")
-        return result
+        result = self.gl.http_list(
+            f"/projects/{self.project.id}/deployments", query_data=query, iterator=True
+        )
+        rows = [dict(row) for row in islice(result, limit)]
+        return rows, bool(result.next_page)
 
     def _downstream_project_path(self, web_url: str) -> str | None:
         parsed = urlsplit(web_url)
@@ -496,7 +524,7 @@ class GitLabCIManager:
         finally:
             response.close()
 
-        if total_bytes is None and len(body) < byte_limit:
+        if total_bytes is None and len(body) < byte_limit and (body or byte_offset == 0):
             total_bytes = byte_offset + len(body)
         start = min(byte_offset, total_bytes) if total_bytes is not None else byte_offset
         end = start + len(body)

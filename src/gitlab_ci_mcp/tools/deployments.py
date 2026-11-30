@@ -93,8 +93,8 @@ def gitlab_list_deployments(
         if status is not None and status not in _DEPLOYMENT_STATUSES:
             raise ValueError("unsupported deployment status")
         ci = get_ci(project_path, ctx=ctx)
-        rows = ci.list_deployments(environment=environment, status=status, limit=limit)
-        deployments = [_normalize(row) for row in rows[:limit]]
+        rows, has_more = ci.list_deployments(environment=environment, status=status, limit=limit)
+        deployments = [_normalize(row) for row in rows]
         data: DeploymentsListOutput = {
             "project": project_path,
             "count": len(deployments),
@@ -102,8 +102,7 @@ def gitlab_list_deployments(
             "environment_filter": environment,
             "status_filter": status,
             "deployments": deployments,
-            # A full page may have more rows; the API's pagination headers aren't exposed by http_get.
-            "truncated": len(rows) >= limit,
+            "truncated": has_more,
         }
         md = f"# Deployments for {project_path}: {len(deployments)} returned"
         if data["truncated"]:

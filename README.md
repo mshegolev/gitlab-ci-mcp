@@ -58,7 +58,7 @@ wrap `python-gitlab` calls with `asyncio.to_thread`.
 **Pipelines**
 `gitlab_list_pipelines` · `gitlab_get_pipeline` · `gitlab_get_pipeline_jobs` · `gitlab_get_pipeline_diagnostics` · `gitlab_get_pipeline_test_report_summary` · `gitlab_get_pipeline_failed_tests` · `gitlab_list_deployments` · `gitlab_get_job_log` · `gitlab_list_job_artifacts` · `gitlab_get_job_artifact` · `gitlab_lint_ci_config` · `gitlab_trigger_pipeline` · `gitlab_retry_pipeline` · `gitlab_cancel_pipeline` · `gitlab_play_manual_job` · `gitlab_pipeline_health`
 
-Pipeline diagnostics include returned retry attempts, allowed-failure classification, runner/resource waits, and downstream pipeline status. If GitLab omits or denies downstream details, the tool reports `unknown` instead of treating the pipeline as successful.
+Pipeline diagnostics include returned retry attempts, allowed-failure classification, runner/resource waits, and downstream pipeline status. When GitLab's REST data cannot distinguish retry lineage for parallel jobs with the same name and stage, attempt metadata is marked `unknown`. Missing or denied downstream details are also `unknown`, never an inferred success.
 
 Pipeline test report tools read GitLab's dedicated test report APIs, separately from ordinary job artifact archives. They return paginated suite counts and failed/error test details with capped stdout and stack traces. A missing report is reported as `unavailable`; it is not treated as zero failures.
 

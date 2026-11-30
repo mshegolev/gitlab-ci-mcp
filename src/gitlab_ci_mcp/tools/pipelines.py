@@ -377,7 +377,7 @@ async def gitlab_get_job_log(
                 raise ValueError("byte_offset is required when byte_limit is provided")
             if grep_pattern is not None or tail != 100:
                 raise ValueError("byte-window mode cannot be combined with grep_pattern or a non-default tail")
-            selected_limit = byte_limit or 64_000
+            selected_limit = 64_000 if byte_limit is None else byte_limit
             if selected_limit > 512_000:
                 raise ValueError("byte_limit must not exceed 512000")
             if ctx:
