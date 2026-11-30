@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 
 import gitlab.exceptions as gle
@@ -20,6 +21,17 @@ from gitlab_ci_mcp.models import (
 )
 
 MRState = Literal["opened", "closed", "merged", "locked", "all"]
+
+
+_DRAFT_PREFIX_RE = re.compile(r"^\s*(?:\[Draft\]|\(Draft\)|Draft:|\[WIP\]|\(WIP\)|WIP:|Draft|WIP)\s*", re.IGNORECASE)
+
+
+def _title_without_draft_prefix(title: str) -> str | None:
+    """Return the title GitLab uses for a Ready MR, or None when unprefixed."""
+    ready_title = _DRAFT_PREFIX_RE.sub("", title, count=1)
+    if ready_title == title or not ready_title:
+        return None
+    return ready_title
 
 
 @mcp.tool(
@@ -263,6 +275,83 @@ def gitlab_create_merge_request(
         return output.ok(data, md)  # type: ignore[return-value]
     except Exception as exc:
         output.fail(exc, f"creating MR from {source_branch} into {target_branch}")
+
+
+@mcp.tool(
+    name="gitlab_mark_mr_ready",
+    annotations={
+        "title": "Mark Merge Request Ready",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    },
+    structured_output=True,
+)
+def gitlab_mark_mr_ready(
+    mr_iid: Annotated[int, Field(description="Merge request IID to mark ready.", gt=0)],
+    project_path: ProjectPath = None,
+    ctx: Context | None = None,
+) -> MRActionResult:
+    """Mark a Draft/WIP merge request as Ready for review.
+
+    This only changes the MR's Draft/WIP state; it never merges the MR or
+    changes its source or target branch. A ready MR is returned unchanged so
+    callers can safely repeat the operation.
+    """
+    mr = None
+    try:
+        ci = get_ci(project_path, ctx=ctx)
+        mr = ci.project.mergerequests.get(mr_iid)
+        draft = getattr(mr, "draft", None)
+        ready_title = _title_without_draft_prefix(mr.title)
+        if draft is False or (draft is None and ready_title is None):
+            data: MRActionResult = {
+                "iid": mr.iid, "title": mr.title, "state": mr.state,
+                "draft": False if draft is False else None,
+                "status": "already_ready", "web_url": mr.web_url,
+            }
+            return output.ok(data, f"ℹ MR [!{mr.iid}]({mr.web_url}) is already ready")  # type: ignore[return-value]
+
+        if ready_title is None:
+            data = {
+                "iid": mr.iid, "title": mr.title, "state": mr.state,
+                "draft": draft, "status": "cannot_mark_ready", "web_url": mr.web_url,
+                "hint": "MR is Draft but its title has no recognized leading Draft/WIP prefix; rename it manually.",
+            }
+            return output.ok(data, f"⚠ MR [!{mr.iid}]({mr.web_url}) has no recognized Draft/WIP title prefix")  # type: ignore[return-value]
+
+        # GitLab's documented MR update API removes Draft/WIP state when the
+        # leading title prefix is removed. Preserve the remaining title.
+        mr.title = ready_title
+        mr.save()
+        refreshed = ci.project.mergerequests.get(mr_iid)
+        refreshed_draft = getattr(refreshed, "draft", None)
+        readback_ready = refreshed_draft is False or (
+            refreshed_draft is None and _title_without_draft_prefix(refreshed.title) is None
+        )
+        data = {
+            "iid": refreshed.iid, "title": refreshed.title, "state": refreshed.state,
+            "draft": refreshed_draft,
+            "status": "ready" if readback_ready else "readback_unconfirmed",
+            "web_url": refreshed.web_url,
+        }
+        md = f"✔ MR [!{refreshed.iid}]({refreshed.web_url}) marked ready" if readback_ready else (
+            f"⚠ MR [!{refreshed.iid}]({refreshed.web_url}) title updated, but readback did not confirm Ready state"
+        )
+        return output.ok(data, md)  # type: ignore[return-value]
+    except gle.GitlabError as exc:
+        if mr is not None:
+            data = {
+                "iid": mr.iid, "title": mr.title, "state": mr.state,
+                "draft": getattr(mr, "draft", None), "status": "cannot_mark_ready",
+                "http_status": getattr(exc, "response_code", None), "web_url": mr.web_url,
+                "hint": "GitLab refused the Ready transition; check MR permissions and current state.",
+            }
+            return output.ok(data, f"⚠ MR [!{mr.iid}]({mr.web_url}) could not be marked ready")  # type: ignore[return-value]
+        output.fail(exc, f"marking MR !{mr_iid} ready")
+    except Exception as exc:
+        output.fail(exc, f"marking MR !{mr_iid} ready")
 
 
 @mcp.tool(

@@ -3,6 +3,12 @@
 All notable changes to `gitlab-ci-mcp` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [SemVer](https://semver.org/).
 
+## [0.5.11] — 2026-12-01
+
+### Added
+- Add `gitlab_mark_mr_ready` to mark an existing Draft/WIP merge request as
+  ready for review, with title preservation, idempotency, and readback.
+
 ## [0.5.10] — 2026-12-01
 
 ### Fixed
