@@ -19,7 +19,7 @@ def test_import() -> None:
     import gitlab_ci_mcp.server  # noqa: F401
     import gitlab_ci_mcp.tools  # noqa: F401
 
-    assert gitlab_ci_mcp.__version__ == "0.5.9"
+    assert gitlab_ci_mcp.__version__ == "0.5.10"
 
 
 def _get_tools() -> list:

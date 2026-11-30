@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
+import gitlab.exceptions as gle
 from mcp.server.fastmcp import Context
 from pydantic import Field
 
@@ -117,6 +118,7 @@ def gitlab_get_merge_request(
             "reviewers": [r.get("username") for r in (getattr(mr, "reviewers", None) or [])],
             "labels": getattr(mr, "labels", []),
             "merge_status": getattr(mr, "merge_status", None),
+            "detailed_merge_status": getattr(mr, "detailed_merge_status", None),
             "has_conflicts": getattr(mr, "has_conflicts", None),
             "changes_count": getattr(mr, "changes_count", None),
             "created_at": ts(mr.created_at),
@@ -283,12 +285,14 @@ def gitlab_merge_mr(
 
     **Destructive**: writes to the target branch. Checks ``merge_status`` first
     and returns ``status='cannot_merge'`` if conflicts exist or pipelines are
-    required.
+    required. GitLab HTTP 405 is returned as a structured mergeability refusal
+    with refreshed ``detailed_merge_status`` when available.
 
     Examples:
         - "Merge !42" → ``mr_iid=42``
         - Don't call without checking ``gitlab_get_merge_request`` first when you suspect conflicts.
     """
+    mr = None
     try:
         ci = get_ci(project_path, ctx=ctx)
         mr = ci.project.mergerequests.get(mr_iid)
@@ -296,6 +300,7 @@ def gitlab_merge_mr(
             data: MRActionResult = {
                 "iid": mr.iid,
                 "merge_status": getattr(mr, "merge_status", None),
+                "detailed_merge_status": getattr(mr, "detailed_merge_status", None),
                 "has_conflicts": getattr(mr, "has_conflicts", None),
                 "status": "cannot_merge",
                 "web_url": mr.web_url,
@@ -311,4 +316,35 @@ def gitlab_merge_mr(
         md = f"✔ MR [!{mr.iid}]({mr.web_url}) merged"
         return output.ok(data, md)  # type: ignore[return-value]
     except Exception as exc:
+        if isinstance(exc, gle.GitlabError) and getattr(exc, "response_code", None) == 405 and mr is not None:
+            # GitLab defines 405 from the merge endpoint as a mergeability refusal.
+            # Refresh merge status once so the caller can see the current gate.
+            refresh_status = "requested"
+            try:
+                latest = ci.project.mergerequests.get(mr_iid, with_merge_status_recheck=True)
+                mr = latest
+            except Exception:
+                refresh_status = "unavailable"
+            detailed_status = getattr(mr, "detailed_merge_status", None)
+            merge_status = getattr(mr, "merge_status", None)
+            data = {
+                "iid": mr.iid,
+                "status": "cannot_merge",
+                "http_status": 405,
+                "merge_status": merge_status,
+                "detailed_merge_status": detailed_status,
+                "merge_status_refresh": refresh_status,
+                "has_conflicts": getattr(mr, "has_conflicts", None),
+                "web_url": mr.web_url,
+                "hint": (
+                    f"GitLab refused the merge (HTTP 405). Current detailed_merge_status="
+                    f"{detailed_status or 'unavailable'}; check this MR's pipeline, approvals, conflicts, "
+                    "and project merge rules, then refresh its status before retrying."
+                ),
+            }
+            md = (
+                f"⚠ MR [!{mr.iid}]({mr.web_url}) cannot be merged — HTTP 405; "
+                f"detailed_merge_status=`{detailed_status or 'unavailable'}`; recheck=`{refresh_status}`"
+            )
+            return output.ok(data, md)  # type: ignore[return-value]
         output.fail(exc, f"merging MR !{mr_iid}")
