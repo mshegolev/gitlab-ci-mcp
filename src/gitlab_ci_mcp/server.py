@@ -8,7 +8,7 @@ everything with the shared server.
 
 Design highlights:
 
-* 29 tools, 2 resources, all with input validation (Pydantic ``Field``
+* 31 tools, 2 resources, all with input validation (Pydantic ``Field``
   constraints), ``structured_output=True`` + a TypedDict return
   annotation, and tool annotations (``readOnlyHint`` /
   ``destructiveHint`` / ``idempotentHint`` / ``openWorldHint``).

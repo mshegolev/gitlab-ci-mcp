@@ -63,8 +63,8 @@
 
 **Interfaces:** Produce a bounded pipeline test report summary and failed-test detail reader using GitLab's test report and test report summary endpoints; preserve failure output/stack traces with explicit caps and unavailable states.
 
-- [ ] Test populated reports, failed cases and stack traces, empty/unavailable reports, API errors, pagination and output caps.
-- [ ] Run targeted tests, full tests, Ruff, and diff checks.
+- [x] Test populated reports, failed cases and stack traces, empty/unavailable reports, API errors, pagination and output caps.
+- [x] Run targeted tests, full tests, Ruff, and diff checks.
 
 ### Task 5: R5 deployment history
 

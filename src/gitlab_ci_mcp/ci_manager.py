@@ -346,6 +346,31 @@ class GitLabCIManager:
             "downstream_error_code": trigger_error_code,
         }
 
+    def get_pipeline_test_report(
+        self, pipeline_id: int, *, summary: bool, page: int = 1, per_page: int = 20
+    ) -> dict[str, Any] | None:
+        """Read a paginated GitLab test report; return None when no report exists."""
+        if not isinstance(pipeline_id, int) or isinstance(pipeline_id, bool) or pipeline_id <= 0:
+            raise ValueError("pipeline_id must be a positive integer")
+        if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+            raise ValueError("page must be positive")
+        if not isinstance(per_page, int) or isinstance(per_page, bool) or not 1 <= per_page <= 100:
+            raise ValueError("per_page must be between 1 and 100")
+
+        # Resolve the pipeline first so its 404 is not confused with an absent report.
+        self.project.pipelines.get(pipeline_id)
+        suffix = "test_report_summary" if summary else "test_report"
+        path = f"/projects/{self.project.id}/pipelines/{pipeline_id}/{suffix}"
+        try:
+            result = self.gl.http_get(path, query_data={"page": page, "per_page": per_page})
+        except gle.GitlabHttpError as exc:
+            if exc.response_code == 404:
+                return None
+            raise
+        if not isinstance(result, dict):
+            raise ValueError("GitLab test report response is not an object")
+        return result
+
     def _downstream_project_path(self, web_url: str) -> str | None:
         parsed = urlsplit(web_url)
         configured = urlsplit(self.gitlab_url)

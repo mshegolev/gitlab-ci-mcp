@@ -230,6 +230,35 @@ class PipelineDiagnosticsOutput(TypedDict):
     downstream_error_code: int | None
 
 
+class PipelineTestReportSummaryOutput(TypedDict):
+    project: str
+    pipeline_id: int
+    status: str
+    reason: str | None
+    total_time: float | None
+    total_count: int | None
+    success_count: int | None
+    failed_count: int | None
+    skipped_count: int | None
+    error_count: int | None
+    test_suites: list[dict[str, Any]]
+    page: int
+    per_page: int
+    truncated: bool
+
+
+class PipelineFailedTestsOutput(TypedDict):
+    project: str
+    pipeline_id: int
+    status: str
+    reason: str | None
+    failed_count: int | None
+    failed_tests: list[dict[str, Any]]
+    page: int
+    per_page: int
+    truncated: bool
+
+
 # ── Schedules ───────────────────────────────────────────────────────────────
 
 
