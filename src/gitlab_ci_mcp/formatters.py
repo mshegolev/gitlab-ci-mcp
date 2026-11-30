@@ -239,6 +239,7 @@ def mr_detail(d: dict) -> str:
             f"[{d['web_url']}]({d['web_url']})",
             "",
             f"- **State**: {d['state']} / merge_status=`{_dash(d.get('merge_status'))}`"
+            + (f" / detailed_merge_status=`{d['detailed_merge_status']}`" if d.get("detailed_merge_status") else "")
             + (" · ⚠ conflicts" if d.get("has_conflicts") else ""),
             f"- **Branches**: `{d['source_branch']}` → `{d['target_branch']}`",
             f"- **Author**: {_dash(d.get('author'))}",

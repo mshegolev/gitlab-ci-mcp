@@ -378,6 +378,7 @@ class MRDetailOutput(TypedDict):
     reviewers: list[str]
     labels: list[str]
     merge_status: str | None
+    detailed_merge_status: str | None
     has_conflicts: bool | None
     changes_count: int | str | None
     created_at: str | None
@@ -413,8 +414,11 @@ class MRActionResult(TypedDict, total=False):
     state: str
     source_branch: str
     target_branch: str
-    merge_status: str
-    has_conflicts: bool
+    merge_status: str | None
+    detailed_merge_status: str | None
+    has_conflicts: bool | None
+    http_status: int
+    merge_status_refresh: str
     web_url: str
     status: str
     hint: str

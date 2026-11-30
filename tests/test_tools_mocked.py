@@ -9,6 +9,7 @@ where a tool's structured content diverges from its declared ``outputSchema``.
 from __future__ import annotations
 
 import urllib.parse
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import responses
@@ -53,6 +54,33 @@ def _mock_project(rsp: responses.RequestsMock) -> None:
             "star_count": 5,
         },
     )
+
+
+def _mr_payload(**overrides: object) -> dict:
+    payload = {
+        "id": 7,
+        "iid": 7,
+        "project_id": PROJECT_ID,
+        "title": "Fix merge diagnostics",
+        "description": "",
+        "state": "opened",
+        "source_branch": "fix/merge-diagnostics",
+        "target_branch": "main",
+        "author": {"username": "developer"},
+        "assignees": [],
+        "reviewers": [],
+        "labels": [],
+        "merge_status": "can_be_merged",
+        "detailed_merge_status": "mergeable",
+        "has_conflicts": False,
+        "changes_count": "1",
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:01:00Z",
+        "merged_at": None,
+        "web_url": f"{GITLAB_URL}/{PROJECT_PATH}/-/merge_requests/7",
+    }
+    payload.update(overrides)
+    return payload
 
 
 def _structured(result: CallToolResult) -> dict:
@@ -216,6 +244,62 @@ def test_get_pipeline_404_raises_actionable_error() -> None:
     msg = str(excinfo.value)
     assert "404" in msg
     assert "9999" in msg
+
+
+@responses.activate
+def test_get_merge_request_exposes_detailed_merge_status() -> None:
+    from gitlab_ci_mcp.tools.mrs import gitlab_get_merge_request
+
+    _mock_project(responses)
+    responses.add(
+        responses.GET,
+        f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/merge_requests/7",
+        json=_mr_payload(detailed_merge_status="not_approved"),
+    )
+
+    result = gitlab_get_merge_request(mr_iid=7, project_path=PROJECT_PATH)
+
+    assert _structured(result)["detailed_merge_status"] == "not_approved"
+    assert "detailed_merge_status=`not_approved`" in _markdown(result)
+
+
+@responses.activate
+def test_merge_request_http_405_returns_refusal_with_refreshed_status() -> None:
+    import json
+
+    from gitlab_ci_mcp.tools.mrs import gitlab_merge_mr
+
+    _mock_project(responses)
+    merge_request_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/merge_requests/7"
+
+    def get_merge_request(request):
+        needs_recheck = "with_merge_status_recheck" in parse_qs(urlsplit(request.url).query)
+        body = json.dumps(_mr_payload(detailed_merge_status="not_approved" if needs_recheck else "mergeable"))
+        return 200, {"Content-Type": "application/json"}, body
+
+    responses.add_callback(
+        responses.GET,
+        merge_request_url,
+        callback=get_merge_request,
+        content_type="application/json",
+    )
+    responses.add(
+        responses.PUT,
+        f"{merge_request_url}/merge",
+        json={"message": "405 Method Not Allowed"},
+        status=405,
+    )
+
+    result = gitlab_merge_mr(mr_iid=7, project_path=PROJECT_PATH)
+
+    data = _structured(result)
+    assert data["status"] == "cannot_merge"
+    assert data["http_status"] == 405
+    assert data["merge_status_refresh"] == "requested"
+    assert data["detailed_merge_status"] == "not_approved"
+    assert "check this MR's pipeline, approvals" in data["hint"]
+    assert all("glpat-dummy" not in text for text in [str(data), _markdown(result)])
+    assert [call.request.method for call in responses.calls] == ["GET", "GET", "PUT", "GET"]
 
 
 def _job_payload(status: str) -> dict:
