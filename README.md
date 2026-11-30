@@ -53,10 +53,10 @@ wrap `python-gitlab` calls with `asyncio.to_thread`.
 
 ## Features
 
-27 tools covering the everyday CI/CD surface:
+28 tools covering the everyday CI/CD surface:
 
 **Pipelines**
-`gitlab_list_pipelines` · `gitlab_get_pipeline` · `gitlab_get_pipeline_jobs` · `gitlab_get_job_log` · `gitlab_list_job_artifacts` · `gitlab_get_job_artifact` · `gitlab_trigger_pipeline` · `gitlab_retry_pipeline` · `gitlab_cancel_pipeline` · `gitlab_play_manual_job` · `gitlab_pipeline_health`
+`gitlab_list_pipelines` · `gitlab_get_pipeline` · `gitlab_get_pipeline_jobs` · `gitlab_get_job_log` · `gitlab_list_job_artifacts` · `gitlab_get_job_artifact` · `gitlab_lint_ci_config` · `gitlab_trigger_pipeline` · `gitlab_retry_pipeline` · `gitlab_cancel_pipeline` · `gitlab_play_manual_job` · `gitlab_pipeline_health`
 
 **Schedules**
 `gitlab_list_schedules` · `gitlab_create_schedule` · `gitlab_update_schedule` · `gitlab_delete_schedule`
@@ -127,7 +127,7 @@ All config is via environment variables:
 
 | Group ID | Tools |
 | --- | --- |
-| `pipelines` | `gitlab_list_pipelines`, `gitlab_get_pipeline`, `gitlab_get_pipeline_jobs`, `gitlab_play_manual_job`, `gitlab_get_job_log`, `gitlab_list_job_artifacts`, `gitlab_get_job_artifact`, `gitlab_trigger_pipeline`, `gitlab_retry_pipeline`, `gitlab_cancel_pipeline`, `gitlab_pipeline_health` |
+| `pipelines` | `gitlab_list_pipelines`, `gitlab_get_pipeline`, `gitlab_get_pipeline_jobs`, `gitlab_play_manual_job`, `gitlab_get_job_log`, `gitlab_list_job_artifacts`, `gitlab_get_job_artifact`, `gitlab_lint_ci_config`, `gitlab_trigger_pipeline`, `gitlab_retry_pipeline`, `gitlab_cancel_pipeline`, `gitlab_pipeline_health` |
 | `schedules` | `gitlab_list_schedules`, `gitlab_create_schedule`, `gitlab_update_schedule`, `gitlab_delete_schedule` |
 | `branches_tags` | `gitlab_list_branches`, `gitlab_list_tags`, `gitlab_compare_branches` |
 | `merge_requests` | `gitlab_list_merge_requests`, `gitlab_get_merge_request`, `gitlab_get_merge_request_changes`, `gitlab_create_merge_request`, `gitlab_merge_mr` |

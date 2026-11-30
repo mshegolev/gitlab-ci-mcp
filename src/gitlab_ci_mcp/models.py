@@ -165,6 +165,28 @@ class ManualJobActionResult(TypedDict):
     status_note: str
 
 
+class CiLintJobSummary(TypedDict):
+    name: str
+    stage: str | None
+    when: str | None
+    allow_failure: bool | None
+
+
+class CiLintOutput(TypedDict):
+    project: str
+    config_source: str
+    valid: bool
+    simulated: bool
+    errors: list[str]
+    warnings: list[str]
+    jobs_count: int
+    jobs: list[CiLintJobSummary]
+    errors_truncated: bool
+    warnings_truncated: bool
+    jobs_truncated: bool
+    status_note: str
+
+
 # ── Schedules ───────────────────────────────────────────────────────────────
 
 

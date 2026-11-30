@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 _MAX_JOB_ARTIFACT_ARCHIVE_BYTES = 128 * 1024 * 1024
 MAX_JOB_ARTIFACT_LIST_BYTES = 256_000
 _MAX_JOB_ARTIFACT_READ_BYTES = 2_000_000
+_MAX_CI_LINT_CONTENT_CHARS = 100_000
 _TEXT_ARTIFACT_EXTENSIONS = {
     ".conf", ".csv", ".err", ".html", ".ini", ".js", ".json", ".jsonl", ".log",
     ".md", ".out", ".properties", ".text", ".ts", ".txt", ".xml", ".yaml", ".yml",
@@ -182,6 +183,33 @@ class GitLabCIManager:
             }
             for job in jobs
         ]
+
+    def lint_ci_config(
+        self,
+        content: str | None = None,
+        content_ref: str | None = None,
+        simulate: bool = False,
+        dry_run_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate candidate YAML or the repository configuration in project context."""
+        if content is not None and len(content) > _MAX_CI_LINT_CONTENT_CHARS:
+            raise ValueError(f"CI configuration content exceeds {_MAX_CI_LINT_CONTENT_CHARS} characters")
+        path = f"/projects/{self.project.id}/ci/lint"
+        if content is not None:
+            request: dict[str, Any] = {"content": content, "dry_run": simulate, "include_jobs": True}
+            if dry_run_ref:
+                request["ref"] = dry_run_ref
+            return self.gl.http_post(path, post_data=request)
+
+        query: dict[str, Any] = {
+            "dry_run": "true" if simulate else "false",
+            "include_jobs": "true",
+        }
+        if content_ref:
+            query["content_ref"] = content_ref
+        if dry_run_ref:
+            query["dry_run_ref"] = dry_run_ref
+        return self.gl.http_get(path, query_data=query)
 
     def play_manual_job(self, job_id: int) -> ManualJobResult:
         """Start exactly one job after verifying GitLab reports it as manual."""

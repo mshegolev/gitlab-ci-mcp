@@ -10,7 +10,7 @@ from importlib import import_module
 # Group ownership follows these module boundaries. These identifiers are a
 # stable configuration interface.
 TOOL_GROUP_MODULES = {
-    "pipelines": "pipelines",
+    "pipelines": ("pipelines", "ci_lint"),
     "schedules": "schedules",
     "branches_tags": "branches_tags",
     "merge_requests": "mrs",
@@ -38,6 +38,7 @@ _DISABLED_GROUPS = _disabled_groups()
 # Each module's top-level @mcp.tool decorators run at import time and register
 # tools with the shared FastMCP instance. Do not import disabled modules: a
 # module's decorators are the registration mechanism.
-for _group, _module in TOOL_GROUP_MODULES.items():
+for _group, _modules in TOOL_GROUP_MODULES.items():
     if _group not in _DISABLED_GROUPS:
-        import_module(f"{__name__}.{_module}")
+        for _module in _modules if isinstance(_modules, tuple) else (_modules,):
+            import_module(f"{__name__}.{_module}")
