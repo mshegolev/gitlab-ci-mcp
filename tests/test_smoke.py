@@ -19,7 +19,7 @@ def test_import() -> None:
     import gitlab_ci_mcp.server  # noqa: F401
     import gitlab_ci_mcp.tools  # noqa: F401
 
-    assert gitlab_ci_mcp.__version__ == "0.5.10"
+    assert gitlab_ci_mcp.__version__ == "0.5.11"
 
 
 def _get_tools() -> list:
@@ -61,6 +61,7 @@ EXPECTED_TOOLS = {
     "gitlab_get_merge_request",
     "gitlab_get_merge_request_changes",
     "gitlab_create_merge_request",
+    "gitlab_mark_mr_ready",
     "gitlab_merge_mr",
     "gitlab_get_file",
     "gitlab_list_repository_tree",

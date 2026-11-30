@@ -412,6 +412,7 @@ class MRActionResult(TypedDict, total=False):
     iid: int
     title: str
     state: str
+    draft: bool | None
     source_branch: str
     target_branch: str
     merge_status: str | None

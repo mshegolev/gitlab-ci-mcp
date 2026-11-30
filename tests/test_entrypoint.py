@@ -43,7 +43,7 @@ CORE_TOOLS = {
     "gitlab_get_file",
     "gitlab_project_info",
 }
-EXPECTED_TOOL_COUNT = 32
+EXPECTED_TOOL_COUNT = 33
 EXPECTED_RESOURCES = {"gitlab://project/info", "gitlab://project/ci-config"}
 
 GROUP_TOOLS = {
@@ -62,7 +62,7 @@ GROUP_TOOLS = {
     "branches_tags": {"gitlab_list_branches", "gitlab_list_tags", "gitlab_compare_branches"},
     "merge_requests": {
         "gitlab_list_merge_requests", "gitlab_get_merge_request", "gitlab_get_merge_request_changes",
-        "gitlab_create_merge_request", "gitlab_merge_mr",
+        "gitlab_create_merge_request", "gitlab_mark_mr_ready", "gitlab_merge_mr",
     },
     "repository": {"gitlab_get_file", "gitlab_list_repository_tree", "gitlab_project_info"},
     "package": {"gitlab_ci_mcp_check_updates"},

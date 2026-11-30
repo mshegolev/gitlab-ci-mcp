@@ -263,6 +263,86 @@ def test_get_merge_request_exposes_detailed_merge_status() -> None:
     assert "detailed_merge_status=`not_approved`" in _markdown(result)
 
 
+@pytest.mark.parametrize(
+    "draft_title",
+    [
+        "[Draft] Fix merge diagnostics", "(Draft) Fix merge diagnostics",
+        "Draft: Fix merge diagnostics", "WIP: Fix merge diagnostics", "[WIP] Fix merge diagnostics",
+    ],
+)
+@responses.activate
+def test_mark_merge_request_ready_updates_title_and_verifies_readback(draft_title: str) -> None:
+    from gitlab_ci_mcp.tools.mrs import gitlab_mark_mr_ready
+
+    _mock_project(responses)
+    merge_request_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/merge_requests/7"
+    responses.add(responses.GET, merge_request_url, json=_mr_payload(title=draft_title, draft=True))
+    responses.add(responses.PUT, merge_request_url, json=_mr_payload(title="Fix merge diagnostics", draft=False))
+    responses.add(responses.GET, merge_request_url, json=_mr_payload(title="Fix merge diagnostics", draft=False))
+
+    result = gitlab_mark_mr_ready(mr_iid=7, project_path=PROJECT_PATH)
+
+    data = _structured(result)
+    assert data["status"] == "ready"
+    assert data["draft"] is False
+    assert [call.request.method for call in responses.calls] == ["GET", "GET", "PUT", "GET"]
+    assert '"title": "Fix merge diagnostics"' in responses.calls[2].request.body.decode()
+
+
+@responses.activate
+def test_mark_merge_request_ready_is_idempotent_for_ready_mr() -> None:
+    from gitlab_ci_mcp.tools.mrs import gitlab_mark_mr_ready
+
+    _mock_project(responses)
+    merge_request_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/merge_requests/7"
+    responses.add(responses.GET, merge_request_url, json=_mr_payload(title="Fix merge diagnostics", draft=False))
+
+    result = gitlab_mark_mr_ready(mr_iid=7, project_path=PROJECT_PATH)
+
+    data = _structured(result)
+    assert data["status"] == "already_ready"
+    assert data["draft"] is False
+    assert [call.request.method for call in responses.calls] == ["GET", "GET"]
+
+
+@responses.activate
+def test_mark_merge_request_ready_returns_structured_gitlab_refusal() -> None:
+    from gitlab_ci_mcp.tools.mrs import gitlab_mark_mr_ready
+
+    _mock_project(responses)
+    merge_request_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/merge_requests/7"
+    responses.add(responses.GET, merge_request_url, json=_mr_payload(title="[Draft] Fix merge diagnostics", draft=True))
+    responses.add(
+        responses.PUT,
+        merge_request_url,
+        json={"message": "Forbidden"},
+        status=403,
+    )
+
+    result = gitlab_mark_mr_ready(mr_iid=7, project_path=PROJECT_PATH)
+
+    data = _structured(result)
+    assert data["status"] == "cannot_mark_ready"
+    assert data["http_status"] == 403
+    assert "permissions" in data["hint"]
+
+
+@responses.activate
+def test_mark_merge_request_ready_refuses_draft_without_recognized_prefix() -> None:
+    from gitlab_ci_mcp.tools.mrs import gitlab_mark_mr_ready
+
+    _mock_project(responses)
+    merge_request_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/merge_requests/7"
+    responses.add(responses.GET, merge_request_url, json=_mr_payload(title="Fix merge diagnostics", draft=True))
+
+    result = gitlab_mark_mr_ready(mr_iid=7, project_path=PROJECT_PATH)
+
+    data = _structured(result)
+    assert data["status"] == "cannot_mark_ready"
+    assert "recognized" in data["hint"]
+    assert [call.request.method for call in responses.calls] == ["GET", "GET"]
+
+
 @responses.activate
 def test_merge_request_http_405_returns_refusal_with_refreshed_status() -> None:
     import json
