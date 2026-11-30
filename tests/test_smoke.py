@@ -234,6 +234,8 @@ def test_job_log_grep_parameters_registered() -> None:
     params = inspect.signature(gitlab_get_job_log).parameters
     assert "grep_pattern" in params
     assert "grep_context" in params
+    assert "byte_offset" in params
+    assert "byte_limit" in params
     assert params["grep_pattern"].default is None
     assert params["grep_context"].default == 3
 

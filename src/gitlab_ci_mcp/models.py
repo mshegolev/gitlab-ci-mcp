@@ -92,6 +92,11 @@ class JobLogOutput(TypedDict, total=False):
     bytes_read: int
     matches_truncated: bool
     output_truncated: bool
+    byte_range_start: int
+    byte_range_end: int
+    total_bytes: int | None
+    next_offset: int | None
+    system_instruction: str | None
 
 
 class JobArtifactEntry(TypedDict):

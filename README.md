@@ -64,6 +64,8 @@ Pipeline test report tools read GitLab's dedicated test report APIs, separately 
 
 `gitlab_list_deployments` returns a bounded newest-first deployment page, with optional environment and status filters. It includes available deploy job and pipeline IDs; when GitLab omits a related record, that correlation is marked `unknown`.
 
+`gitlab_get_job_log` keeps its tail and grep modes. Pass `byte_offset` (and optionally `byte_limit`, up to 512,000) to read a byte-addressed window; the response includes the returned range, total size when GitLab exposes it, and the next offset when more data remains. Byte windows cannot be combined with grep or a non-default tail.
+
 **Schedules**
 `gitlab_list_schedules` · `gitlab_create_schedule` · `gitlab_update_schedule` · `gitlab_delete_schedule`
 

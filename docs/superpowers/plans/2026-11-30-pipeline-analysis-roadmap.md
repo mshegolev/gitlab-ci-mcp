@@ -81,8 +81,8 @@
 
 **Interfaces:** Extend `gitlab_get_job_log` with `byte_offset` and bounded `byte_limit`, returning start/end offsets, total bytes, truncation, and next-window guidance. Use GitLab's trace API range parameters; preserve the existing tail/grep mode when callers omit offsets.
 
-- [ ] Test first/middle/final windows, empty/end offsets, UTF-8 boundary decoding, cap enforcement, and current tail/grep compatibility.
-- [ ] Run targeted tests, full tests, Ruff, and diff checks.
+- [x] Test first/middle/final windows, empty/end offsets, UTF-8 boundary decoding, cap enforcement, and current tail/grep compatibility.
+- [x] Run targeted tests, full tests, Ruff, and diff checks.
 
 ### Task 7: Whole-branch review, release, and client update instructions
 

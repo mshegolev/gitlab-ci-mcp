@@ -454,6 +454,63 @@ class GitLabCIManager:
         total_lines = line_breaks + int(last_byte is not None and last_byte != ord("\n"))
         return tail.decode("utf-8", errors="replace"), truncated, bytes_read, total_lines
 
+    def get_job_log_window(self, job_id: int, *, byte_offset: int, byte_limit: int) -> dict[str, Any]:
+        """Read one byte-addressed trace window using GitLab's range parameters."""
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
+            raise ValueError("job_id must be a positive integer")
+        if not isinstance(byte_offset, int) or isinstance(byte_offset, bool) or byte_offset < 0:
+            raise ValueError("byte_offset must be a non-negative integer")
+        if not isinstance(byte_limit, int) or isinstance(byte_limit, bool) or not 1 <= byte_limit <= 512_000:
+            raise ValueError("byte_limit must be between 1 and 512000")
+
+        job = self.project.jobs.get(job_id)
+        path = f"{job.manager.path}/{job.encoded_id}/trace"
+        total_bytes: int | None = None
+        try:
+            headers = self.gl.http_head(path)
+            raw_length = headers.get("Content-Length") if headers else None
+            if raw_length is not None and str(raw_length).isdigit():
+                total_bytes = int(raw_length)
+        except Exception:
+            # Some older GitLab versions do not support HEAD on trace endpoints.
+            # The range GET remains authoritative; total size is then best-effort.
+            total_bytes = None
+
+        response = self.gl.http_get(
+            path,
+            query_data={"byte_offset": byte_offset, "byte_limit": byte_limit},
+            streamed=True,
+            raw=True,
+            timeout=30.0,
+            retry_transient_errors=False,
+        )
+        body = bytearray()
+        try:
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                remaining = byte_limit - len(body)
+                body.extend(chunk[:remaining])
+                if len(chunk) > remaining or len(body) >= byte_limit:
+                    break
+        finally:
+            response.close()
+
+        if total_bytes is None and len(body) < byte_limit:
+            total_bytes = byte_offset + len(body)
+        start = min(byte_offset, total_bytes) if total_bytes is not None else byte_offset
+        end = start + len(body)
+        truncated = end < total_bytes if total_bytes is not None else len(body) == byte_limit
+        next_offset = end if truncated else None
+        return {
+            "content": body.decode("utf-8", errors="replace"),
+            "start": start,
+            "end": end,
+            "total_bytes": total_bytes,
+            "truncated": truncated,
+            "next_offset": next_offset,
+        }
+
     def get_job_log(self, job_id: int) -> str:
         """Return a bounded trace for callers using the historical string API."""
         return self.get_job_log_bounded(job_id)[0]
