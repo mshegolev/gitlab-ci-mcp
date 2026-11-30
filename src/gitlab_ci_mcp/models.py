@@ -259,6 +259,16 @@ class PipelineFailedTestsOutput(TypedDict):
     truncated: bool
 
 
+class DeploymentsListOutput(TypedDict):
+    project: str
+    count: int
+    limit: int
+    environment_filter: str | None
+    status_filter: str | None
+    deployments: list[dict[str, Any]]
+    truncated: bool
+
+
 # ── Schedules ───────────────────────────────────────────────────────────────
 
 

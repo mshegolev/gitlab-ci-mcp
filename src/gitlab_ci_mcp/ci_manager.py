@@ -371,6 +371,22 @@ class GitLabCIManager:
             raise ValueError("GitLab test report response is not an object")
         return result
 
+    def list_deployments(
+        self, *, environment: str | None = None, status: str | None = None, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """Return one bounded, newest-first page of project deployments."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        query: dict[str, Any] = {"order_by": "id", "sort": "desc", "per_page": limit, "page": 1}
+        if environment is not None:
+            query["environment"] = environment
+        if status is not None:
+            query["status"] = status
+        result = self.gl.http_get(f"/projects/{self.project.id}/deployments", query_data=query)
+        if not isinstance(result, list) or any(not isinstance(row, dict) for row in result):
+            raise ValueError("GitLab deployments response is not a list of objects")
+        return result
+
     def _downstream_project_path(self, web_url: str) -> str | None:
         parsed = urlsplit(web_url)
         configured = urlsplit(self.gitlab_url)

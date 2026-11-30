@@ -72,8 +72,8 @@
 
 **Interfaces:** Produce `gitlab_list_deployments(project_path, environment?, status?, limit)` through the read-only deployments API. Return environment, status, ref, SHA, timestamps, and available pipeline/job IDs and URLs; absent correlations remain null/unknown.
 
-- [ ] Test filters, bounded pagination, pipeline/job correlations, missing associations, and API errors.
-- [ ] Run targeted tests, full tests, Ruff, and diff checks.
+- [x] Test filters, bounded pagination, pipeline/job correlations, missing associations, and API errors.
+- [x] Run targeted tests, full tests, Ruff, and diff checks.
 
 ### Task 6: R6 byte-window job logs
 
