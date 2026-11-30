@@ -10,7 +10,7 @@ from importlib import import_module
 # Group ownership follows these module boundaries. These identifiers are a
 # stable configuration interface.
 TOOL_GROUP_MODULES = {
-    "pipelines": ("pipelines", "ci_lint"),
+    "pipelines": ("pipelines", "ci_lint", "pipeline_diagnostics"),
     "schedules": "schedules",
     "branches_tags": "branches_tags",
     "merge_requests": "mrs",

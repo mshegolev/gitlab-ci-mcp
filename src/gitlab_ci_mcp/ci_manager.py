@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import stat
 import zipfile
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import gitlab
 import gitlab.exceptions as gle
@@ -26,6 +27,7 @@ _MAX_JOB_ARTIFACT_ARCHIVE_BYTES = 128 * 1024 * 1024
 MAX_JOB_ARTIFACT_LIST_BYTES = 256_000
 _MAX_JOB_ARTIFACT_READ_BYTES = 2_000_000
 _MAX_CI_LINT_CONTENT_CHARS = 100_000
+_MAX_DIAGNOSTIC_URL_CHARS = 2_048
 _TEXT_ARTIFACT_EXTENSIONS = {
     ".conf", ".csv", ".err", ".html", ".ini", ".js", ".json", ".jsonl", ".log",
     ".md", ".out", ".properties", ".text", ".ts", ".txt", ".xml", ".yaml", ".yml",
@@ -210,6 +212,151 @@ class GitLabCIManager:
         if dry_run_ref:
             query["dry_run_ref"] = dry_run_ref
         return self.gl.http_get(path, query_data=query)
+
+    def get_pipeline_diagnostics(self, pipeline_id: int, max_jobs: int = 50) -> dict[str, Any]:
+        """Read bounded job attempts and trigger-job downstream evidence."""
+        if not isinstance(pipeline_id, int) or isinstance(pipeline_id, bool) or pipeline_id <= 0:
+            raise ValueError("pipeline_id must be a positive integer")
+        if not isinstance(max_jobs, int) or isinstance(max_jobs, bool) or not 1 <= max_jobs <= 100:
+            raise ValueError("max_jobs must be between 1 and 100")
+
+        pipeline = self.project.pipelines.get(pipeline_id)
+        jobs = pipeline.jobs.list(per_page=max_jobs, include_retried="true")
+        job_rows = [dict(job.attributes) for job in jobs]
+
+        trigger_path = f"/projects/{self.project.id}/pipelines/{pipeline_id}/trigger_jobs"
+        trigger_error_code = None
+        trigger_evidence = "available"
+        try:
+            trigger_rows = self.gl.http_get(trigger_path, query_data={"per_page": max_jobs})
+            if not isinstance(trigger_rows, list):
+                raise ValueError("GitLab trigger-jobs response is not a list")
+        except Exception as exc:
+            trigger_rows = []
+            trigger_error_code = getattr(exc, "response_code", None)
+            trigger_evidence = "unknown"
+
+        attempts: dict[tuple[str, str], list[int]] = {}
+        for row in job_rows:
+            key = (str(row.get("name", "")), str(row.get("stage", "")))
+            attempts.setdefault(key, []).append(int(row.get("id", 0)))
+
+        normalized_jobs = []
+        for row in job_rows:
+            job_id = int(row.get("id", 0))
+            status = row.get("status") if isinstance(row.get("status"), str) else "unknown"
+            allowed = row.get("allow_failure") if isinstance(row.get("allow_failure"), bool) else None
+            if status == "failed" and allowed is True:
+                outcome = "allowed_failure"
+            elif status == "failed":
+                outcome = "failed" if allowed is False else "unknown"
+            else:
+                outcome = status
+            wait_state = {
+                "pending": "queued_for_runner",
+                "preparing": "runner_preparing",
+                "waiting_for_resource": "waiting_for_resource",
+            }.get(status)
+            group_ids = attempts[(str(row.get("name", "")), str(row.get("stage", "")))]
+            runner = row.get("runner") if isinstance(row.get("runner"), dict) else {}
+            normalized_jobs.append(
+                {
+                    "id": job_id,
+                    "name": str(row.get("name", "unknown"))[:512],
+                    "stage": str(row.get("stage", "unknown"))[:128],
+                    "status": status[:64],
+                    "outcome": outcome,
+                    "allow_failure": allowed,
+                    "when": row.get("when") if isinstance(row.get("when"), str) else None,
+                    "web_url": row.get("web_url", "")[:_MAX_DIAGNOSTIC_URL_CHARS]
+                    if isinstance(row.get("web_url"), str)
+                    else "",
+                    "duration": (
+                        row.get("duration")
+                        if isinstance(row.get("duration"), (int, float)) and not isinstance(row.get("duration"), bool)
+                        else None
+                    ),
+                    "queued_duration": (
+                        row.get("queued_duration")
+                        if isinstance(row.get("queued_duration"), (int, float))
+                        and not isinstance(row.get("queued_duration"), bool)
+                        else None
+                    ),
+                    "failure_reason": (
+                        row.get("failure_reason")[:128] if isinstance(row.get("failure_reason"), str) else None
+                    ),
+                    "attempts_observed": len(group_ids),
+                    "is_latest_attempt": job_id == max(group_ids),
+                    "runner_wait": wait_state,
+                    "runner_state": runner.get("status") if isinstance(runner.get("status"), str) else None,
+                }
+            )
+
+        downstream = []
+        for row in trigger_rows[:max_jobs]:
+            if not isinstance(row, dict):
+                continue
+            raw_pipeline = row.get("downstream_pipeline")
+            if not isinstance(raw_pipeline, dict):
+                raw_pipeline = {}
+            web_url = (
+                raw_pipeline.get("web_url")[:_MAX_DIAGNOSTIC_URL_CHARS]
+                if isinstance(raw_pipeline.get("web_url"), str)
+                else None
+            )
+            pipeline_status = (
+                raw_pipeline.get("status")[:64] if isinstance(raw_pipeline.get("status"), str) else None
+            )
+            project_path = self._downstream_project_path(web_url) if web_url else None
+            evidence = "available" if pipeline_status is not None else "unknown"
+            downstream.append(
+                {
+                    "trigger_job_id": row.get("id") if isinstance(row.get("id"), int) else 0,
+                    "trigger_job_name": str(row.get("name", "unknown"))[:512],
+                    "trigger_job_status": row.get("status", "unknown")[:64]
+                    if isinstance(row.get("status"), str)
+                    else "unknown",
+                    "status": pipeline_status or "unknown",
+                    "pipeline_id": raw_pipeline.get("id") if isinstance(raw_pipeline.get("id"), int) else None,
+                    "project_path": project_path,
+                    "web_url": web_url,
+                    "ref": raw_pipeline.get("ref")[:255] if isinstance(raw_pipeline.get("ref"), str) else None,
+                    "sha": raw_pipeline.get("sha")[:128] if isinstance(raw_pipeline.get("sha"), str) else None,
+                    "evidence": evidence,
+                    "reason": None
+                    if evidence == "available"
+                    else "GitLab omitted downstream pipeline metadata; it may be unavailable or not triggered.",
+                }
+            )
+
+        return {
+            "project": self.project_path,
+            "pipeline": {
+                "id": pipeline.id,
+                "status": str(pipeline.status or "unknown")[:64],
+                "ref": str(pipeline.ref or "unknown")[:255],
+                "web_url": str(pipeline.web_url or "")[:_MAX_DIAGNOSTIC_URL_CHARS],
+                "queued_duration": getattr(pipeline, "queued_duration", None),
+            },
+            "jobs": normalized_jobs,
+            "jobs_truncated": len(job_rows) >= max_jobs,
+            "downstream_pipelines": downstream,
+            "downstream_truncated": len(trigger_rows) >= max_jobs,
+            "downstream_evidence": trigger_evidence,
+            "downstream_error_code": trigger_error_code,
+        }
+
+    def _downstream_project_path(self, web_url: str) -> str | None:
+        parsed = urlsplit(web_url)
+        configured = urlsplit(self.gitlab_url)
+        if parsed.scheme != configured.scheme or parsed.netloc != configured.netloc:
+            return None
+        path = parsed.path
+        prefix = configured.path.rstrip("/")
+        if prefix and path.startswith(prefix + "/"):
+            path = path[len(prefix) :]
+        match = re.fullmatch(r"/(.+?)/(?:-/)?pipelines/\d+", path)
+        return match.group(1) if match else None
 
     def play_manual_job(self, job_id: int) -> ManualJobResult:
         """Start exactly one job after verifying GitLab reports it as manual."""

@@ -187,6 +187,49 @@ class CiLintOutput(TypedDict):
     status_note: str
 
 
+class PipelineJobDiagnostic(TypedDict):
+    id: int
+    name: str
+    stage: str
+    status: str
+    outcome: str
+    allow_failure: bool | None
+    when: str | None
+    web_url: str
+    duration: int | float | None
+    queued_duration: int | float | None
+    failure_reason: str | None
+    attempts_observed: int
+    is_latest_attempt: bool
+    runner_wait: str | None
+    runner_state: str | None
+
+
+class DownstreamPipelineDiagnostic(TypedDict):
+    trigger_job_id: int
+    trigger_job_name: str
+    trigger_job_status: str
+    status: str
+    pipeline_id: int | None
+    project_path: str | None
+    web_url: str | None
+    ref: str | None
+    sha: str | None
+    evidence: str
+    reason: str | None
+
+
+class PipelineDiagnosticsOutput(TypedDict):
+    project: str
+    pipeline: dict[str, Any]
+    jobs: list[PipelineJobDiagnostic]
+    jobs_truncated: bool
+    downstream_pipelines: list[DownstreamPipelineDiagnostic]
+    downstream_truncated: bool
+    downstream_evidence: str
+    downstream_error_code: int | None
+
+
 # ── Schedules ───────────────────────────────────────────────────────────────
 
 

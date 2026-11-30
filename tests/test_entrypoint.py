@@ -37,12 +37,13 @@ CORE_TOOLS = {
     "gitlab_list_job_artifacts",
     "gitlab_get_job_artifact",
     "gitlab_lint_ci_config",
+    "gitlab_get_pipeline_diagnostics",
     "gitlab_pipeline_health",
     "gitlab_list_merge_requests",
     "gitlab_get_file",
     "gitlab_project_info",
 }
-EXPECTED_TOOL_COUNT = 28
+EXPECTED_TOOL_COUNT = 29
 EXPECTED_RESOURCES = {"gitlab://project/info", "gitlab://project/ci-config"}
 
 GROUP_TOOLS = {
@@ -51,6 +52,7 @@ GROUP_TOOLS = {
         "gitlab_list_job_artifacts", "gitlab_get_job_artifact", "gitlab_trigger_pipeline", "gitlab_retry_pipeline",
         "gitlab_play_manual_job",
         "gitlab_cancel_pipeline", "gitlab_pipeline_health", "gitlab_lint_ci_config",
+        "gitlab_get_pipeline_diagnostics",
     },
     "schedules": {
         "gitlab_list_schedules", "gitlab_create_schedule", "gitlab_update_schedule", "gitlab_delete_schedule",

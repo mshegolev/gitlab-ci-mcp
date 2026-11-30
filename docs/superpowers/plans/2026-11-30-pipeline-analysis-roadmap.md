@@ -54,8 +54,8 @@
 
 **Interfaces:** Produce `gitlab_get_pipeline_diagnostics(project_path, pipeline_id, max_jobs)` with pipeline status, bounded job attempts including retried jobs, allow-failure/runner-wait details, bridge jobs, and separately scoped downstream pipeline status. Missing or inaccessible evidence is `unknown`.
 
-- [ ] Test failed vs allowed failures, retried history, queue/resource waits, child and cross-project downstream links, and access failures.
-- [ ] Run targeted tests, full tests, Ruff, and diff checks.
+- [x] Test failed vs allowed failures, retried history, queue/resource waits, child and cross-project downstream links, and access failures.
+- [x] Run targeted tests, full tests, Ruff, and diff checks.
 
 ### Task 4: R4 test reports
 
