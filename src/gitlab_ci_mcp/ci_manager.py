@@ -41,6 +41,15 @@ class PipelineResult:
 
 
 @dataclass
+class ManualJobResult:
+    job_id: int
+    name: str
+    stage: str
+    status: str
+    web_url: str
+
+
+@dataclass
 class ScheduleInfo:
     id: int
     description: str
@@ -173,6 +182,24 @@ class GitLabCIManager:
             }
             for job in jobs
         ]
+
+    def play_manual_job(self, job_id: int) -> ManualJobResult:
+        """Start exactly one job after verifying GitLab reports it as manual."""
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
+            raise ValueError("job_id must be a positive integer")
+        job = self.project.jobs.get(job_id)
+        status = getattr(job, "status", None)
+        if status != "manual":
+            raise ValueError(f"Refusing to play job {job_id}: current status is {status!r}, expected 'manual'")
+        job.play()
+        job.refresh()
+        return ManualJobResult(
+            job_id=job.id,
+            name=job.name,
+            stage=job.stage,
+            status=job.status,
+            web_url=job.web_url,
+        )
 
     def get_job_log_bounded(self, job_id: int, max_bytes: int = 2_000_000) -> tuple[str, bool, int, int]:
         """Stream a trace into a fixed-size tail buffer.

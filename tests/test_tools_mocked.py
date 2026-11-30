@@ -218,6 +218,83 @@ def test_get_pipeline_404_raises_actionable_error() -> None:
     assert "9999" in msg
 
 
+def _job_payload(status: str) -> dict:
+    return {
+        "id": 200,
+        "name": "deploy",
+        "stage": "deploy",
+        "status": status,
+        "web_url": f"{GITLAB_URL}/{PROJECT_PATH}/-/jobs/200",
+        "pipeline": {"id": 100},
+        "project": {"id": PROJECT_ID},
+        "commit": {"id": "abc123"},
+        "ref": "master",
+        "tag": False,
+        "created_at": "2026-11-30T00:00:00Z",
+    }
+
+
+@responses.activate
+def test_play_manual_job_fetches_plays_and_returns_refreshed_job() -> None:
+    from gitlab_ci_mcp.tools.pipelines import gitlab_play_manual_job
+
+    _mock_project(responses)
+    job_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/jobs/200"
+    responses.add(responses.GET, job_url, json=_job_payload("manual"))
+    responses.add(responses.POST, f"{job_url}/play", json=_job_payload("pending"))
+    responses.add(responses.GET, job_url, json=_job_payload("pending"))
+
+    result = gitlab_play_manual_job(project_path=PROJECT_PATH, job_id=200)
+
+    data = _structured(result)
+    assert data["job_id"] == 200
+    assert data["name"] == "deploy"
+    assert data["stage"] == "deploy"
+    assert data["status"] == "pending"
+    assert data["web_url"] == f"{GITLAB_URL}/{PROJECT_PATH}/-/jobs/200"
+    assert [call.request.method for call in responses.calls] == ["GET", "GET", "POST", "GET"]
+
+
+@pytest.mark.parametrize("status", ["pending", "running", "success", "failed", "canceled"])
+@responses.activate
+def test_play_manual_job_refuses_non_manual_status(status: str) -> None:
+    from gitlab_ci_mcp.tools.pipelines import gitlab_play_manual_job
+
+    _mock_project(responses)
+    job_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/jobs/200"
+    responses.add(responses.GET, job_url, json=_job_payload(status))
+
+    with pytest.raises(ToolError, match="expected 'manual'"):
+        gitlab_play_manual_job(project_path=PROJECT_PATH, job_id=200)
+
+    assert len(responses.calls) == 2  # Project and job are fetched; play is never requested.
+
+
+@pytest.mark.parametrize("failure", ["fetch", "play", "refresh"])
+@responses.activate
+def test_play_manual_job_surfaces_gitlab_api_errors(failure: str) -> None:
+    from gitlab_ci_mcp.tools.pipelines import gitlab_play_manual_job
+
+    _mock_project(responses)
+    job_url = f"{GITLAB_URL}/api/v4/projects/{PROJECT_ID}/jobs/200"
+    if failure == "fetch":
+        responses.add(responses.GET, job_url, json={"message": "503 Service Unavailable"}, status=503)
+    else:
+        responses.add(responses.GET, job_url, json=_job_payload("manual"))
+        if failure == "play":
+            responses.add(responses.POST, f"{job_url}/play", json={"message": "403 Forbidden"}, status=403)
+        else:
+            responses.add(responses.POST, f"{job_url}/play", json=_job_payload("pending"))
+            responses.add(responses.GET, job_url, json={"message": "502 Bad Gateway"}, status=502)
+
+    with pytest.raises(ToolError) as excinfo:
+        gitlab_play_manual_job(project_path=PROJECT_PATH, job_id=200)
+
+    message = str(excinfo.value)
+    assert "playing manual job 200" in message
+    assert "503" in message or "403" in message or "502" in message
+
+
 @responses.activate
 def test_project_info_markdown_contains_key_fields() -> None:
     from gitlab_ci_mcp.tools.repo import gitlab_project_info

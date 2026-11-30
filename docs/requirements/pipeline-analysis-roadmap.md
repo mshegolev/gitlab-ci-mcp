@@ -32,10 +32,10 @@ Allow callers to read a bounded log range and continue from a returned offset, s
 
 ## Constraints
 
-- Diagnosis tools are read-only. They do not trigger or retry pipelines/jobs, play manual jobs, or mutate deployments.
+- Diagnosis tools remain read-only. The sole job-mutation exception is `gitlab_play_manual_job`: it requires an explicit project path and job ID, fetches that job, refuses any status other than exactly `manual`, and reports the resulting job state. It must not infer a job from a pipeline or mutate deployments.
 - Missing, inaccessible, expired, truncated, and not-requested evidence are distinct outcomes; do not infer root cause from status alone.
 - Keep project scoping, caller permissions, bounded payloads, and existing secret-handling behavior.
-- Do not execute or mutate GitLab pipelines, jobs, deployments, workloads, or live artifacts.
+- Do not execute or mutate GitLab pipelines, deployments, workloads, or live artifacts. `gitlab_play_manual_job` is the explicitly authorized, narrowly scoped job mutation boundary.
 - The owner authorized one package release only after R1–R6 are implemented and R1 passes local tests plus a local installation and MCP verification from this worktree folder.
 
 ## Scope

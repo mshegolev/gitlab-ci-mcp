@@ -156,6 +156,15 @@ class PipelineActionResult(TypedDict, total=False):
     status_note: str
 
 
+class ManualJobActionResult(TypedDict):
+    job_id: int
+    name: str
+    stage: str
+    status: str
+    web_url: str
+    status_note: str
+
+
 # ── Schedules ───────────────────────────────────────────────────────────────
 
 

@@ -41,13 +41,14 @@ CORE_TOOLS = {
     "gitlab_get_file",
     "gitlab_project_info",
 }
-EXPECTED_TOOL_COUNT = 26
+EXPECTED_TOOL_COUNT = 27
 EXPECTED_RESOURCES = {"gitlab://project/info", "gitlab://project/ci-config"}
 
 GROUP_TOOLS = {
     "pipelines": {
         "gitlab_list_pipelines", "gitlab_get_pipeline", "gitlab_get_pipeline_jobs", "gitlab_get_job_log",
         "gitlab_list_job_artifacts", "gitlab_get_job_artifact", "gitlab_trigger_pipeline", "gitlab_retry_pipeline",
+        "gitlab_play_manual_job",
         "gitlab_cancel_pipeline", "gitlab_pipeline_health",
     },
     "schedules": {

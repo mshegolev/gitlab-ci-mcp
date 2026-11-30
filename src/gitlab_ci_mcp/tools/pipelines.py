@@ -23,6 +23,7 @@ from gitlab_ci_mcp.models import (
     JobArtifactsListOutput,
     JobLogOutput,
     JobsListOutput,
+    ManualJobActionResult,
     PipelineActionResult,
     PipelineDetailOutput,
     PipelinesListOutput,
@@ -262,6 +263,45 @@ def gitlab_get_pipeline_jobs(
         return output.ok(data, formatters.pipeline_jobs(data))  # type: ignore[return-value]
     except Exception as exc:
         output.fail(exc, f"listing jobs of pipeline {pipeline_id}")
+
+
+@mcp.tool(
+    name="gitlab_play_manual_job",
+    annotations={
+        "title": "Play Manual GitLab Job",
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    },
+    structured_output=True,
+)
+def gitlab_play_manual_job(
+    job_id: Annotated[int, Field(description="Numeric job ID from gitlab_get_pipeline_jobs.", gt=0)],
+    project_path: Annotated[str, Field(description="GitLab project path (e.g. 'my-org/my-repo').", min_length=1)],
+    ctx: Context | None = None,
+) -> ManualJobActionResult:
+    """Start one explicitly selected manual job.
+
+    The job is fetched first and must still have status ``manual``. This tool
+    never guesses a job from a pipeline and refuses already-running or finished
+    jobs, so a stale job ID cannot silently trigger another operation.
+    """
+    try:
+        ci = get_ci(project_path, ctx=ctx)
+        result = ci.play_manual_job(job_id)
+        data: ManualJobActionResult = {
+            "job_id": result.job_id,
+            "name": result.name,
+            "stage": result.stage,
+            "status": result.status,
+            "web_url": result.web_url,
+            "status_note": "manual job started — poll gitlab_get_pipeline_jobs for progress",
+        }
+        md = f"▶ Job [{result.name}]({result.web_url}) [{result.job_id}] started — {result.status}"
+        return output.ok(data, md)  # type: ignore[return-value]
+    except Exception as exc:
+        output.fail(exc, f"playing manual job {job_id}")
 
 
 @mcp.tool(

@@ -38,6 +38,7 @@ EXPECTED_TOOLS = {
     "gitlab_list_pipelines",
     "gitlab_get_pipeline",
     "gitlab_get_pipeline_jobs",
+    "gitlab_play_manual_job",
     "gitlab_get_job_log",
     "gitlab_list_job_artifacts",
     "gitlab_get_job_artifact",
@@ -96,6 +97,7 @@ def test_destructive_tools_have_annotation() -> None:
     tools = _get_tools()
     destructive_expected = {
         "gitlab_cancel_pipeline",
+        "gitlab_play_manual_job",
         "gitlab_update_schedule",
         "gitlab_delete_schedule",
         "gitlab_merge_mr",
@@ -108,6 +110,17 @@ def test_destructive_tools_have_annotation() -> None:
             assert ann.get("destructiveHint") is True, (
                 f"{_name_of(t)} should have destructiveHint=True, got {ann}"
             )
+
+
+def test_play_manual_job_requires_scope_and_marks_state_change() -> None:
+    tools = _get_tools()
+    tool = next(t for t in tools if _name_of(t) == "gitlab_play_manual_job")
+
+    assert {"project_path", "job_id"} <= set(tool.parameters.get("required", []))
+    annotations = _annotations_of(tool)
+    assert annotations.get("readOnlyHint") is False
+    assert annotations.get("destructiveHint") is True
+    assert annotations.get("idempotentHint") is False
 
 
 def test_read_only_tools_are_marked() -> None:
